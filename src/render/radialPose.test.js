@@ -23,6 +23,9 @@ import {
   radialIconFitScale,
   menuOverlayAnchor,
   MENU_OVERLAY_DEPTH,
+  layoutBlockNearPoint,
+  COMMAND_PANEL_GAP,
+  COMMAND_PANEL_MARGIN,
 } from './radialPose.js';
 
 function colinear(a, b, c, eps = 1e-5) {
@@ -76,6 +79,33 @@ describe('radialPose framing', () => {
         scaleForDist(Math.hypot(eye.x, eye.y - 2.4, eye.z)),
     );
     assert.ok(radialNearRingLift(0.56, 16.1, 1, 1.2) > 8);
+  });
+});
+
+describe('layoutBlockNearPoint', () => {
+  it('sits the panel above the building instead of on the view center', () => {
+    const vw = 800;
+    const vh = 600;
+    const blockW = 220;
+    const blockH = 160;
+    const at = layoutBlockNearPoint(vw * 0.5, vh * 0.5, blockW, blockH, vw, vh);
+    const oldTop = vh * 0.56 - blockH * 0.5;
+    assert.ok(Math.abs(at.left + blockW * 0.5 - vw * 0.5) < 1e-6);
+    assert.ok(at.top + blockH + COMMAND_PANEL_GAP - vh * 0.5 < 1e-6);
+    assert.ok(Math.abs(at.top - oldTop) > 20);
+  });
+
+  it('follows a building toward the side, and stops at the margin', () => {
+    const vw = 800;
+    const vh = 600;
+    const blockW = 220;
+    const blockH = 160;
+    const near = layoutBlockNearPoint(160, 400, blockW, blockH, vw, vh);
+    assert.ok(near.left < vw * 0.5 - blockW * 0.5);
+    assert.equal(near.left, 160 - blockW * 0.5);
+    const hung = layoutBlockNearPoint(-400, 900, blockW, blockH, vw, vh);
+    assert.equal(hung.left, COMMAND_PANEL_MARGIN);
+    assert.equal(hung.top, vh - COMMAND_PANEL_MARGIN - blockH);
   });
 });
 

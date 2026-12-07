@@ -157,7 +157,7 @@ describe('koth lobby rows', () => {
     }), false);
   });
 
-  it('labels type rows in the glass box with the mode name', () => {
+  it('labels a type row with the mode name', () => {
     const row = formatBrowseRow({
       kind: 'type',
       mode: 'onevsone',

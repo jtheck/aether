@@ -1,10 +1,11 @@
 // Resource bank slots + silo attach.
 //
 // Each kind has 12 icons (1–9, a–c). The first 6 are always unlocked. A silo
-// paired with a source building (camp / mine / farm) unlocks 7–9; a second
-// pair unlocks a–c. KOTH skips the silo gate and treats every bank as the
-// full 12. Stone and mineral share mines. Caps are soft: income past the
-// unlocked cap is cut to 25% (see overflowCredit) instead of being hard
+// paired with a source building (camp / mine / farm / well) unlocks 7–9; a
+// second pair unlocks a–c. KOTH skips the silo gate and treats every bank as
+// the full 12. Stone pairs with mines. Mineral pairs with a mine or a well.
+// Caps are soft: income past the unlocked cap is cut to 25% (see overflowCredit)
+// instead of being hard
 // rejected, so refunds and spends stay on the uncapped addResource path.
 // Scribes doubles that tax line only - icons and silo unlocks stay the same.
 //
@@ -63,7 +64,7 @@ export function storageUnlocksAllSlots(ctx) {
   return !!(ctx && (ctx.koth || (ctx.freeSiloSlots | 0)));
 }
 
-/** Building a silo must sit next to, per bank kind. */
+/** Primary building a silo pairs with, per bank kind. Mineral also accepts a well. */
 export const SILO_SOURCE_TYPE = Object.freeze({
   wood: 'camp',
   stone: 'mine',
@@ -71,8 +72,26 @@ export const SILO_SOURCE_TYPE = Object.freeze({
   food: 'farm',
 });
 
-/** Camp / mine / farm - a silo beside one of these is "attached". */
-export const SILO_SOURCE_TYPES = Object.freeze(['camp', 'mine', 'farm']);
+/** Every source type that can pair for a bank. Mineral counts a mine or a well, once. */
+const SILO_SOURCES_BY_KIND = Object.freeze({
+  wood: Object.freeze(['camp']),
+  stone: Object.freeze(['mine']),
+  mineral: Object.freeze(['mine', 'well']),
+  food: Object.freeze(['farm']),
+});
+const EMPTY_SILO_SOURCES = Object.freeze([]);
+
+/**
+ * Source types a silo pairs with for this bank. One silo still pairs once.
+ * @param {string} kind
+ * @returns {readonly string[]}
+ */
+export function siloSourcesForKind(kind) {
+  return SILO_SOURCES_BY_KIND[kind] || EMPTY_SILO_SOURCES;
+}
+
+/** Camp / mine / farm / well - a silo beside one of these is "attached". */
+export const SILO_SOURCE_TYPES = Object.freeze(['camp', 'mine', 'farm', 'well']);
 const SILO_SOURCE_TYPE_SET = new Set(SILO_SOURCE_TYPES);
 
 /**
@@ -152,7 +171,7 @@ export function silosAttachedTo(buildings, source, space = 'fixed') {
 }
 
 /**
- * Live camp / mine / farm this silo sits next to (same owner).
+ * Live camp / mine / farm / well this silo sits next to (same owner).
  * @param {object[] | null | undefined} buildings
  * @param {object | null | undefined} silo
  * @param {'fixed' | 'world'} [space]
@@ -174,13 +193,7 @@ export function sourcesAttachedToSilo(buildings, silo, space = 'fixed') {
 }
 
 /**
- * True when a live silo sits next to a live camp / mine / farm of its owner.
- * @param {object[] | null | undefined} buildings
- * @param {object | null | undefined} silo
- * @param {'fixed' | 'world'} [space]
- */
-/**
- * Live camp / mine / farm a silo of this owner can sit next to.
+ * Live camp / mine / farm / well a silo of this owner can sit next to.
  * @param {object[] | null | undefined} buildings
  * @param {number} owner
  * @returns {object[]}
@@ -219,6 +232,13 @@ export function sourcesAttachableAt(buildings, owner, x, z, space = 'fixed') {
   return out;
 }
 
+/**
+ * True when a live silo sits next to a live camp / mine / farm / well of its owner.
+ * Checked from positions each time, so a source raised later still connects.
+ * @param {object[] | null | undefined} buildings
+ * @param {object | null | undefined} silo
+ * @param {'fixed' | 'world'} [space]
+ */
 export function siloIsAttached(buildings, silo, space = 'fixed') {
   if (!silo || silo.type !== 'silo' || !isLiveStorageBuilding(silo) || !buildings?.length) {
     return false;
@@ -233,15 +253,38 @@ export function siloIsAttached(buildings, silo, space = 'fixed') {
 }
 
 /**
+ * @param {string | readonly string[] | null | undefined} sourceType
+ * @returns {readonly string[] | null}
+ */
+function sourceTypeList(sourceType) {
+  if (!sourceType) return null;
+  if (typeof sourceType === 'string') return [sourceType];
+  return sourceType.length ? sourceType : null;
+}
+
+/**
+ * @param {string} type
+ * @param {readonly string[]} types
+ */
+function isListedSource(type, types) {
+  for (let i = 0; i < types.length; i++) {
+    if (types[i] === type) return true;
+  }
+  return false;
+}
+
+/**
  * How many unique silo↔source pairs this owner has. Each silo and each source
- * may pair at most once, nearest-first in building-array order.
+ * may pair at most once, nearest-first in building-array order. `sourceType`
+ * may be one type or several that share a bank (mine and well for mineral).
  * @param {object[] | null | undefined} buildings
  * @param {number} owner
- * @param {string} sourceType
+ * @param {string | readonly string[]} sourceType
  * @param {'fixed' | 'world'} [space]
  */
 export function countSiloPairs(buildings, owner, sourceType, space = 'fixed') {
-  if (!buildings?.length || !sourceType) return 0;
+  const types = sourceTypeList(sourceType);
+  if (!buildings?.length || !types) return 0;
   const o = owner | 0;
   /** @type {object[]} */
   const silos = [];
@@ -251,7 +294,7 @@ export function countSiloPairs(buildings, owner, sourceType, space = 'fixed') {
     const b = buildings[i];
     if ((b.owner | 0) !== o || !isLiveStorageBuilding(b)) continue;
     if (b.type === 'silo') silos.push(b);
-    else if (b.type === sourceType) sources.push(b);
+    else if (isListedSource(b.type, types)) sources.push(b);
   }
   if (!silos.length || !sources.length) return 0;
 
@@ -281,12 +324,13 @@ export function countSiloPairs(buildings, owner, sourceType, space = 'fixed') {
  * First live source of `sourceType` that is not already paired with a silo.
  * @param {object[] | null | undefined} buildings
  * @param {number} owner
- * @param {string} sourceType
+ * @param {string | readonly string[]} sourceType
  * @param {'fixed' | 'world'} [space]
  * @returns {object | null}
  */
 export function unpairedSiloSource(buildings, owner, sourceType, space = 'fixed') {
-  if (!buildings?.length || !sourceType) return null;
+  const types = sourceTypeList(sourceType);
+  if (!buildings?.length || !types) return null;
   const o = owner | 0;
   /** @type {object[]} */
   const silos = [];
@@ -296,7 +340,7 @@ export function unpairedSiloSource(buildings, owner, sourceType, space = 'fixed'
     const b = buildings[i];
     if ((b.owner | 0) !== o || !isLiveStorageBuilding(b)) continue;
     if (b.type === 'silo') silos.push(b);
-    else if (b.type === sourceType) sources.push(b);
+    else if (isListedSource(b.type, types)) sources.push(b);
   }
   if (!sources.length) return null;
 
@@ -331,8 +375,7 @@ export function unpairedSiloSource(buildings, owner, sourceType, space = 'fixed'
  */
 export function ownerSlotCount(buildings, owner, kind, space = 'fixed', ctx = null) {
   if (storageUnlocksAllSlots(ctx)) return MAX_RESOURCE_SLOTS;
-  const source = SILO_SOURCE_TYPE[kind];
-  const pairs = countSiloPairs(buildings, owner, source, space);
+  const pairs = countSiloPairs(buildings, owner, siloSourcesForKind(kind), space);
   return BASE_SLOTS + Math.min(MAX_SILO_PAIRS, pairs) * SLOTS_PER_SILO;
 }
 

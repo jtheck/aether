@@ -50,6 +50,9 @@ function mine(x, z, extra = {}) {
 function silo(x, z, extra = {}) {
   return createBuilding({ owner: 0, type: 'silo', x, z, ...extra });
 }
+function well(x, z, extra = {}) {
+  return createBuilding({ owner: 0, type: 'well', x, z, ...extra });
+}
 
 describe('silo pairing', () => {
   it('counts a silo next to a camp as one wood pair', () => {
@@ -92,6 +95,41 @@ describe('silo pairing', () => {
     assert.equal(ownerSlotCount(buildings, 0, 'wood'), BASE_SLOTS);
   });
 
+  it('a silo beside a well unlocks mineral, not stone', () => {
+    const buildings = [well(0, 0), silo(8, 0)];
+    assert.equal(siloIsAttached(buildings, buildings[1]), true);
+    assert.equal(ownerSlotCount(buildings, 0, 'mineral'), 9);
+    assert.equal(ownerSlotCount(buildings, 0, 'stone'), BASE_SLOTS);
+    assert.equal(ownerSlotCount(buildings, 0, 'wood'), BASE_SLOTS);
+  });
+
+  it('ignores an unfinished well', () => {
+    const buildings = [well(0, 0, { built: 0 }), silo(8, 0)];
+    assert.equal(siloIsAttached(buildings, buildings[1]), false);
+    assert.equal(ownerSlotCount(buildings, 0, 'mineral'), BASE_SLOTS);
+  });
+
+  it('one silo between a mine and a well is a single mineral pair', () => {
+    const buildings = [mine(0, 0), well(12, 0), silo(6, 0)];
+    assert.equal(countSiloPairs(buildings, 0, ['mine', 'well']), 1);
+    assert.equal(ownerSlotCount(buildings, 0, 'mineral'), 9);
+    assert.equal(ownerSlotCount(buildings, 0, 'stone'), 9);
+    assert.ok(unpairedSiloSource(buildings, 0, ['mine', 'well']));
+  });
+
+  it('a mine pair and a well pair fill the mineral bank', () => {
+    const buildings = [mine(0, 0), silo(8, 0), well(40, 0), silo(48, 0)];
+    assert.equal(ownerSlotCount(buildings, 0, 'mineral'), MAX_RESOURCE_SLOTS);
+    assert.equal(ownerSlotCount(buildings, 0, 'stone'), 9);
+  });
+
+  it('attaches a camp placed beside a silo that is already standing', () => {
+    const buildings = [silo(0, 0), camp(8, 0)];
+    assert.equal(siloIsAttached(buildings, buildings[0]), true);
+    assert.equal(countSiloPairs(buildings, 0, 'camp'), 1);
+    assert.equal(ownerSlotCount(buildings, 0, 'wood'), BASE_SLOTS + 3);
+  });
+
   it('skips unbuilt silos and wrecks', () => {
     const buildings = [
       farm(0, 0),
@@ -124,10 +162,10 @@ describe('silo pairing', () => {
   });
 
   it('lists every live source a ghost silo can attach to', () => {
-    const buildings = [camp(0, 0), farm(40, 0), mine(0, 8)];
+    const buildings = [camp(0, 0), farm(40, 0), mine(0, 8), well(8, 8)];
     const near = sourcesAttachableAt(buildings, 0, fx.fromFloat(8), 0);
-    assert.equal(near.length, 2);
-    assert.deepEqual(near.map((b) => b.type).sort(), ['camp', 'mine']);
+    assert.equal(near.length, 3);
+    assert.deepEqual(near.map((b) => b.type).sort(), ['camp', 'mine', 'well']);
     assert.equal(sourcesAttachableAt(buildings, 0, fx.fromFloat(40), 0).length, 1);
     assert.equal(sourcesAttachableAt(buildings, 0, fx.fromFloat(80), 0).length, 0);
   });

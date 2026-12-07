@@ -1991,8 +1991,9 @@ export function createGameInput(opts) {
    * @param {{ ox: number, oy: number, oz: number, dx: number, dy: number, dz: number } | null} ray
    * @param {boolean} [add]
    * @param {{ x: number, z: number, slop: number } | null} [assist]
+   * @param {{ keepOnMiss?: boolean }} [opts] empty miss returns false and does not clear
    */
-  function selectAtRay(ray, add = false, assist = null) {
+  function selectAtRay(ray, add = false, assist = null, opts = null) {
     if (!canUseInput() || !ray) return false;
     worldClickEpoch++;
     lastTap = null;
@@ -2027,8 +2028,33 @@ export function createGameInput(opts) {
       applyUnitHits([near], world.owner[near], add);
       return true;
     }
+    if (opts?.keepOnMiss) return false;
     if (!add) clearSelection();
     return true;
+  }
+
+  /**
+   * True when a pointer tap would select (unit, flag, building, or aim assist).
+   * An empty miss is false so the same button can order instead of clearing.
+   * @param {object | null} ray
+   * @param {{ x: number, z: number, slop: number } | null} [assist]
+   */
+  function wouldSelectAtRay(ray, assist = null) {
+    if (!canUseInput() || !ray) return false;
+    const world = getWorld();
+    const hits = pickUnitsAtRay(ray);
+    const inspect = inspectForeignOnClick(hasOrderableSelection(), canIssueOrders());
+    if (hits.length > 0) {
+      const owner = world.owner[hits[0]];
+      return owner === localPlayerId || !!inspect;
+    }
+    if (pickRallyFlagAtRay(ray)) return true;
+    const bld = pickBuildingAtRay(ray);
+    if (bld) return buildingOwnerOf(bld) === localPlayerId || !!inspect;
+    const near = assist && assist.slop > 0
+      ? nearestUnitOnGround(assist.x, assist.z, assist.slop, inspect)
+      : -1;
+    return near >= 0;
   }
 
   /** Closest pickable unit whose pick disk comes within `slop` of (x, z), or -1. */
@@ -2437,6 +2463,8 @@ export function createGameInput(opts) {
       }
       placeDownKind = placementDownKind();
       placeTouchConfirm = e.pointerType === 'touch' && !!placeAnchor;
+      // Cancel (and any other menu control) must not walk or stamp the ghost.
+      if (radialGesture) return true;
       if (placeParked) {
         placeParked = false;
         onPlacementParked?.(false);
@@ -3581,6 +3609,7 @@ export function createGameInput(opts) {
     cancelSelectDrag,
     groundLoopSelect,
     selectAtRay,
+    wouldSelectAtRay,
     attackMoveAtRay,
     forceMoveAtRay,
     castAbilityAtRay,

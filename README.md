@@ -14,7 +14,7 @@ The shipped client is STUN/direct-P2P by default and does not bundle a TURN acco
 
 Ranked ladder is the existing function `aether-ladder` in `us-west-2`. Update that function. `deploy-live.ps1` does not ship it. The function URL is in `src/app/ladderApi.js`.
 
-Runtime `nodejs22.x`, handler `index.handler`, no layers. The runtime supplies the AWS SDK, so the zip is source only. `package.json` must stay `"type": "module"` and must be in the zip. Leave out `store.js`, tests, and `node_modules`.
+Runtime `nodejs26.x`, handler `index.handler`, no layers. The runtime supplies the AWS SDK, so the zip is source only. `package.json` must stay `"type": "module"` and must be in the zip. Leave out `store.js`, tests, and `node_modules`.
 
 From `ladder/`:
 

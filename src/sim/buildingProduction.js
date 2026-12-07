@@ -108,33 +108,47 @@ export function villageVillagerProgress(w, b, buildings, agoras) {
   return Math.max(0, Math.min(1, acc / need));
 }
 
-/** Completed villages trickle a villager at UNIT_COST; half speed at/over the soft cap. */
+/** Park a finished, unpaid villager here so the bar stays full if the soft cap flips. */
+const VILLAGE_VILLAGER_HOLD = VILLAGE_VILLAGER_TICKS * 2;
+
+/**
+ * Completed villages trickle a villager at UNIT_COST; half speed at/over the soft cap.
+ * A finished villager waits at the end of the interval until the owner can pay,
+ * then walks out and the next interval starts from empty.
+ */
 function tickVillageVillagers(w, field, b) {
   if (b.type !== 'village') return;
-  const acc = (b.villageSpawnAcc | 0) + 1;
   const need = ownerAtPopSoftCap(w, b.owner | 0)
-    ? VILLAGE_VILLAGER_TICKS * 2
+    ? VILLAGE_VILLAGER_HOLD
     : VILLAGE_VILLAGER_TICKS;
-  if (acc >= need) {
-    b.villageSpawnAcc = 0;
-    // Can't pay → miss this interval; the timer does not sit on ready.
-    const owner = b.owner | 0;
-    if (spendResources(w, owner, getUnitCost(UNIT.VILLAGER))) {
-      spawnTrainedUnit(w, field, b, UNIT.VILLAGER);
-    } else {
-      const food = getResource(w, owner, 'food');
-      const slots = ownerSlotCount(w.buildings, owner, 'food', 'world', w);
-      noteStorageOverflow(
-        w,
-        owner,
-        'food',
-        bankShortfallHintLabel(food, slots, 'food'),
-        'short',
-      );
+  let acc = b.villageSpawnAcc | 0;
+  const waiting = acc >= need;
+  if (!waiting) {
+    acc += 1;
+    if (acc < need) {
+      b.villageSpawnAcc = acc;
+      return;
     }
+  }
+  const owner = b.owner | 0;
+  if (spendResources(w, owner, getUnitCost(UNIT.VILLAGER))) {
+    b.villageSpawnAcc = 0;
+    spawnTrainedUnit(w, field, b, UNIT.VILLAGER);
     return;
   }
-  b.villageSpawnAcc = acc;
+  // Sit at ready, same as a paused queue. Flash the short bank once, not every tick we wait.
+  if (!waiting || acc < VILLAGE_VILLAGER_HOLD) {
+    const food = getResource(w, owner, 'food');
+    const slots = ownerSlotCount(w.buildings, owner, 'food', 'world', w);
+    noteStorageOverflow(
+      w,
+      owner,
+      'food',
+      bankShortfallHintLabel(food, slots, 'food'),
+      'short',
+    );
+  }
+  b.villageSpawnAcc = VILLAGE_VILLAGER_HOLD;
 }
 
 /**

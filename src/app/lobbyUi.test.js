@@ -951,4 +951,53 @@ describe('match lobby overlay', () => {
       restore();
     }
   });
+
+  it('opens a mode drawer when the wider search finds a match, and leaves a dismissal shut', () => {
+    const dom = lobbyDom();
+    const restore = dom.install();
+    const prevCss = globalThis.CSS;
+    globalThis.CSS = { escape: (value) => String(value) };
+    const lists = {
+      onevsone: [],
+      teams: [{ roomId: 'r1', hostName: 'Aria', playerCount: 2, maxPlayers: 4 }],
+      adventure: [],
+    };
+    try {
+      const ui = setupLobbyUi({
+        gameLobby: {
+          listLobbies: (mode) => lists[mode] || [],
+          listen() {},
+          unlisten() {},
+        },
+        matchLobby: {
+          isActive: () => false,
+          getState: () => null,
+          canStart: () => false,
+          startBlockReason: () => '',
+          countdownMs: () => 0,
+        },
+      });
+      const teams = dom.toggle('teams');
+      const body = teams.parentElement?.querySelector?.('.lobby-drawer-body')
+        || dom.drawers.querySelector('[data-mode="teams"]').querySelector('.lobby-drawer-body');
+      assert.equal(teams.getAttribute('aria-expanded'), 'true');
+      assert.equal(body.hidden, false);
+      assert.equal(dom.toggle('onevsone').getAttribute('aria-expanded'), 'false');
+
+      teams.click();
+      assert.equal(teams.getAttribute('aria-expanded'), 'false');
+      ui.refresh();
+      assert.equal(teams.getAttribute('aria-expanded'), 'false');
+
+      lists.teams = [];
+      ui.refresh();
+      lists.teams = [{ roomId: 'r2', hostName: 'Blind', playerCount: 1, maxPlayers: 4 }];
+      ui.refresh();
+      assert.equal(teams.getAttribute('aria-expanded'), 'true');
+    } finally {
+      if (prevCss === undefined) delete globalThis.CSS;
+      else globalThis.CSS = prevCss;
+      restore();
+    }
+  });
 });

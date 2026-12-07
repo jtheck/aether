@@ -144,6 +144,7 @@ describe('work radius resource rims', () => {
     assert.equal(rimKeyForBuildingType('camp'), 'wood');
     assert.equal(rimKeyForBuildingType('mine'), 'stone');
     assert.equal(rimKeyForBuildingType('farm'), 'food');
+    assert.equal(rimKeyForBuildingType('well'), 'mineral');
     assert.equal(rimKeyForBuildingType('silo'), 'white');
     assert.equal(rimKeyForBuildingType('agora'), 'white');
   });

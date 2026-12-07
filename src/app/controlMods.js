@@ -1,6 +1,10 @@
 /** Flip individually while trying alternate control schemes. */
 
-/** Quest Touch: trigger selects and lassoes; grip is force-/attack-move and pie pick. */
+/**
+ * Kept so a scheme can still tell the index trigger from the grip.
+ * Both are the pointer: tap selects when the beam is on a unit or building,
+ * otherwise that hand orders (left force-move, right attack-move).
+ */
 export const XR_SWAP_TRIGGER_GRIP = true;
 
 /** Quest Touch: X / A cast; Y / B cancel (default is the reverse). */

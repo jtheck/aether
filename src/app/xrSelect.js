@@ -1,8 +1,9 @@
-// Headset select. The select button (grip by default, trigger when
-// XR_SWAP_TRIGGER_GRIP) shows that hand's beam; turning the controller past a
-// few degrees while held paints a lasso on the field, release selects inside
-// it. A tap that never turned selects what the beam hit at the press
-// (aim-assisted onto a nearby unit). Both hands run their own gesture.
+// Headset select. Either pointer button (index trigger or grip) shows that
+// hand's beam; turning the controller past a few degrees while held paints a
+// lasso on the field, release selects inside it. A tap that never turned
+// selects what the beam hit at the press (aim-assisted onto a nearby unit).
+// Both hands run their own gesture. xrControls may take the tap instead, so
+// an empty tap can order rather than clear.
 // Holding the other select button still is shift: the release adds, and the
 // still button selects nothing when it lets go. Two lassos at once make one
 // selection (the later release adds to the earlier).
@@ -17,7 +18,6 @@ import {
   triggerBrushPressure,
 } from './input/gamepadLasso.js';
 import { questSelectHeld } from './xrQuestButtons.js';
-import { XR_SWAP_TRIGGER_GRIP } from './controlMods.js';
 
 /** Stroke sample spacing as a fraction of head height over the field. */
 const SAMPLE_FRAC = 0.012;
@@ -192,12 +192,15 @@ export function beamState(renderer, ray, hit = renderer.rayToGround(ray), loop =
   };
 }
 
-function selectTriggerValue(src) {
-  const idx = XR_SWAP_TRIGGER_GRIP ? 0 : 1;
+function buttonPull(src, idx) {
   const b = src?.gamepad?.buttons?.[idx];
   const v = b?.value;
   if (Number.isFinite(v) && v > 0) return v;
-  return b?.pressed || src?.squeezing ? 1 : 0;
+  return b?.pressed ? 1 : 0;
+}
+
+function selectTriggerValue(src) {
+  return Math.max(buttonPull(src, 0), buttonPull(src, 1), src?.squeezing ? 1 : 0);
 }
 
 function selectBrushPressure(src) {
@@ -210,9 +213,10 @@ const gripHeld = questSelectHeld;
  * @param {{
  *   renderer: { rayToGround: Function, groundHeight: Function, setXrSelect: Function },
  *   getInput: () => ({ groundLoopSelect?: Function, selectAtRay?: Function } | null | undefined),
+ *   onTap?: (tap: { hand: string, ray: object, add: boolean, assist: object | null }) => void,
  * }} opts
  */
-export function createXrSelect({ renderer, getInput }) {
+export function createXrSelect({ renderer, getInput, onTap = null }) {
   /** @type {Map<object, boolean>} grip state last frame, per XRInputSource */
   const wasHeld = new Map();
   /**
@@ -264,9 +268,14 @@ export function createXrSelect({ renderer, getInput }) {
       return;
     }
     if (suppressTap) return;
-    input.selectAtRay?.(g.pressRay, add, g.pressHit
+    const assist = g.pressHit
       ? { x: g.pressHit.x, z: g.pressHit.z, slop: g.pressHead * TAP_SLOP_FRAC }
-      : null);
+      : null;
+    if (onTap) {
+      onTap({ hand: g.slot, ray: g.pressRay, add, assist });
+      return;
+    }
+    input.selectAtRay?.(g.pressRay, add, assist);
   }
 
   function begin(src, ray) {
@@ -366,6 +375,22 @@ export function createXrSelect({ renderer, getInput }) {
     /** True while this hand ('left' / 'right') is mid-gesture and owns its beam. */
     isActive(hand) {
       for (const g of gestures.values()) if (g.slot === hand) return true;
+      return false;
+    },
+    /**
+     * Hold should not also order: the stroke is already a lasso, or the press
+     * aim is on something a tap would select.
+     */
+    blocksOrder(hand, input) {
+      for (const g of gestures.values()) {
+        if (g.slot !== hand) continue;
+        if (g.minDot < TAP_COS) return true;
+        if (typeof input?.wouldSelectAtRay !== 'function') return false;
+        const assist = g.pressHit
+          ? { x: g.pressHit.x, z: g.pressHit.z, slop: g.pressHead * TAP_SLOP_FRAC }
+          : null;
+        return !!input.wouldSelectAtRay(g.pressRay, assist);
+      }
       return false;
     },
     dispose() {

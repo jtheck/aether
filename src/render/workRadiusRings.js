@@ -47,13 +47,14 @@ export const RESOURCE_RIM_RGB = Object.freeze({
 const RIM_LAYER_KEYS = /** @type {const} */ (['wood', 'stone', 'mineral', 'food', 'white']);
 
 /**
- * Camp → wood, farm → food, mine → stone. Anything else stays white.
+ * Camp → wood, farm → food, mine → stone, well → mineral. Anything else stays white.
  * @param {string | null | undefined} type
  */
 export function rimKeyForBuildingType(type) {
   if (type === 'camp') return 'wood';
   if (type === 'mine') return 'stone';
   if (type === 'farm') return 'food';
+  if (type === 'well') return 'mineral';
   return 'white';
 }
 

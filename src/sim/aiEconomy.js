@@ -52,7 +52,7 @@ import {
 import {
   MAX_RESOURCE_SLOTS,
   SILO_ATTACH_RANGE_F,
-  SILO_SOURCE_TYPE,
+  siloSourcesForKind,
   ownerOverflowCap,
   ownerResourceCap,
   ownerSlotCount,
@@ -695,8 +695,7 @@ function chooseSiloAnchor(w, owner, bank, order) {
     const cap = ownerResourceCap(buildings, owner, kind, 'fixed', w);
     if ((bank[kind] | 0) < cap) continue;
     if (ownerSlotCount(buildings, owner, kind, 'fixed', w) >= MAX_RESOURCE_SLOTS) continue;
-    const sourceType = SILO_SOURCE_TYPE[kind];
-    const source = unpairedSiloSource(buildings, owner, sourceType);
+    const source = unpairedSiloSource(buildings, owner, siloSourcesForKind(kind));
     if (!source) continue;
     if (pendingSiloBeside(buildings, owner, source)) continue;
     return source;

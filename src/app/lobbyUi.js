@@ -622,6 +622,10 @@ export function setupLobbyUi({
 
   let lastSig = '';
   let overlayParked = false;
+  /** Drawers the quiet-KOTH search opened. Closed again when that mode goes quiet. */
+  const openedBySearch = new Set();
+  /** User shut this drawer while it still had matches. */
+  const closedByUser = new Set();
   let workshopItems = [];
   /** @type {Record<string, string>} */
   const workshopPreviews = {};
@@ -727,6 +731,9 @@ export function setupLobbyUi({
     const state = active ? matchLobby.getState() : null;
     const fullMs = matchLobby.countdownMs?.() ?? 0;
     const cardOpen = matchCardOpen(state, fullMs);
+    const queued = Boolean(isLadderQueued?.());
+    const busy = live || active || queued;
+    revealFoundModes(busy);
     const open = [...drawers].map(([m, ui]) => `${m}:${ui.toggle?.getAttribute('aria-expanded')}`).join();
     const lists = MODE_IDS.map((m) => gameLobby.listLobbies(m).map((l) => `${l.roomId}:${l.playerCount}`).join(',')).join('|');
     const matchOverOn = Boolean(matchOverEl) && !matchOverEl.hidden;
@@ -756,15 +763,13 @@ export function setupLobbyUi({
     ].join('/');
     if (sig === lastSig) return;
     lastSig = sig;
-    const queued = Boolean(isLadderQueued?.());
-    const busy = live || active || queued;
     const practice = document.getElementById('menu-solo');
     practice?.classList.toggle('is-dimmed', busy);
     for (const id of ['practice-toggle', 'solo_ai_b', 'open_replay_b', 'unit_tester_b', 'stressful_b']) {
       const btn = document.getElementById(id);
       if (btn) btn.disabled = busy;
     }
-    for (const id of ['koth-start', 'menu-koth-start']) {
+    for (const id of ['menu-koth-start']) {
       const btn = document.getElementById(id);
       if (btn) btn.disabled = active || queued;
     }
@@ -960,6 +965,27 @@ export function setupLobbyUi({
     setHidden(spectatorRow, !mode?.spectators);
   }
 
+  function revealFoundModes(busy) {
+    if (busy) return;
+    for (const [mode, ui] of drawers) {
+      if (!ui.toggle) continue;
+      const found = !busy && gameLobby.listLobbies(mode).length > 0;
+      const open = ui.toggle.getAttribute('aria-expanded') === 'true';
+      if (!found) {
+        closedByUser.delete(mode);
+        if (openedBySearch.has(mode)) {
+          openedBySearch.delete(mode);
+          ui.toggle.setAttribute('aria-expanded', 'false');
+        }
+        continue;
+      }
+      if (!open && !closedByUser.has(mode)) {
+        ui.toggle.setAttribute('aria-expanded', 'true');
+        openedBySearch.add(mode);
+      }
+    }
+  }
+
   function setDrawerOpen(mode, open) {
     const ui = drawers.get(mode);
     if (!ui?.toggle) return;
@@ -972,6 +998,11 @@ export function setupLobbyUi({
   for (const [mode, ui] of drawers) {
     ui.toggle?.addEventListener('click', () => {
       const open = ui.toggle.getAttribute('aria-expanded') !== 'true';
+      if (open) closedByUser.delete(mode);
+      else {
+        closedByUser.add(mode);
+        openedBySearch.delete(mode);
+      }
       setDrawerOpen(mode, open);
     });
     ui.create?.addEventListener('click', () => {

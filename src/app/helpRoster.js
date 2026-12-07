@@ -61,11 +61,11 @@ const UNIT_NOTE = {
 const BUILDING_NOTE = {
   camp: 'Gathers Wood. Trains Myco.',
   village: 'Villagers gather here. Trains Engineers and Monks.',
-  silo: 'Extra storage beside a camp, mine, or farm.',
+  silo: 'Extra storage beside a camp, mine, farm, or well.',
   farm: 'Harvests Food.',
   mine: 'Collects Stone and Minerals. Upgradable to a Well.',
   derrick: 'Drills a Well under a mine.',
-  well: 'Provides steady mineral income.',
+  well: 'Steady mineral income. A nearby silo stores more mineral.',
   tower: 'Trains Wizards. Needs a Camp.',
   tavern: 'Recruits Warlocks. Researches Patronage. Needs a Camp.',
   lab: 'Researches Artillery. Needs a Camp.',

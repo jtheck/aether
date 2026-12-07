@@ -1,9 +1,10 @@
-// Camera-locked command panel. In the scene, in front of the camera, the way
-// the selection strip and speech plaques sit: not pinned to a building.
+// Command panel in the scene, in front of the camera, loosely on the building:
+// its screen spot follows the building and only slides back in at the edges.
 // Agora: a category column plus one column of buildings. A building menu
 // uses one column up to five entries, then two, then three. Pause, Cancel, and
 // Rally are a row under that list. Rally is only on buildings that train units.
 // The open building's icon hangs off the screen-left top corner, outside the buttons.
+// The lean basis points backwards, so world x is walked against layout x.
 // The ring menus in buildingRadial.js and buildingActionRadial.js are stashed.
 
 import {
@@ -38,7 +39,7 @@ import {
   syncRadialIconShade,
 } from './radialIconMaterial.js';
 import { loadRadialSpriteIcon } from './radialSpriteIcon.js';
-import { menuOverlayAnchor } from './radialPose.js';
+import { layoutBlockNearPoint, menuOverlayAnchor, radialMenuViewDepth } from './radialPose.js';
 import {
   hideRadialPrice,
   hideRadialPricesWithPrefix,
@@ -64,7 +65,7 @@ const ICON_PX = 64;
 const PAD_IN = 8;
 /** Dip of the corner badge into the top row. */
 const HEADER_OVERLAP = 12;
-/** Past the screen-left edge. Layout x is mirrored, so that edge is high x. */
+/** Past the screen-left edge of the block. Layout x matches the screen. */
 const HEADER_HANG = 16;
 /** Queue hash marks, in the same screen pixels as the button. */
 const TALLY_PX = 58;
@@ -163,10 +164,10 @@ function headerIconKey(typeId) {
   return `header:${typeId}`;
 }
 
-/** Screen-left is the high layout x. The badge sits mostly above that corner. */
-function headerHang(left, top, blockW) {
+/** Screen-left is the low layout x. The badge sits mostly above that corner. */
+function headerHang(left, top) {
   return {
-    cx: left + blockW - ICON_PX * 0.5 + HEADER_HANG,
+    cx: left + ICON_PX * 0.5 - HEADER_HANG,
     cy: top - ICON_PX * 0.5 + HEADER_OVERLAP,
   };
 }
@@ -653,6 +654,37 @@ function createSceneCommandMenu(engine, scene, groundYAt, screen, kind) {
   /** One leaned card for the whole menu. Up stays world-up so orbiting cannot roll it. */
   let card = null;
 
+  /**
+   * Screen point of the open building. Behind the camera, shove it off the
+   * side the building is on so the clamp parks the panel at that edge.
+   */
+  function buildingScreenPoint(vw, vh) {
+    const gy = groundYAt?.(anchorX, anchorZ);
+    const y = (Number.isFinite(gy) ? gy : 0) + 2.5;
+    const eye = cameraEye();
+    const depth = eye
+      ? radialMenuViewDepth(eye, screen._camera, anchorX, y, anchorZ)
+      : 0;
+    if (depth > 1 && screen.worldToScreen) {
+      const p = screen.worldToScreen(anchorX, y, anchorZ);
+      if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) return p;
+    }
+    if (eye && screen._camera?.worldMatrix) {
+      const wm = screen._camera.worldMatrix;
+      const rx = wm[0];
+      const rz = wm[2];
+      const rl = Math.hypot(rx, rz) || 1;
+      const side = ((anchorX - eye.x) * rx + (anchorZ - eye.z) * rz) / rl;
+      return { x: vw * 0.5 + (side < 0 ? -vw : vw), y: vh * 0.45 };
+    }
+    return { x: vw * 0.5, y: vh * 0.56 };
+  }
+
+  function blockNearBuilding(blockW, blockH, vw, vh) {
+    const at = buildingScreenPoint(vw, vh);
+    return layoutBlockNearPoint(at.x, at.y, blockW, blockH, vw, vh);
+  }
+
   function cameraEye() {
     const cam = screen._camera;
     const wm = cam?.worldMatrix;
@@ -706,7 +738,10 @@ function createSceneCommandMenu(engine, scene, groundYAt, screen, kind) {
   }
 
   function onCard(cssX, cssY) {
-    const dx = (cssX - card.sx) * card.wpp;
+    // The lean basis names +x "right", but it points screen-left. Walk
+    // layout x the other way so the left column stays on the left, and so
+    // a panel laid out beside the building lands on that side of the view.
+    const dx = (card.sx - cssX) * card.wpp;
     const dy = (cssY - card.sy) * card.wpp;
     return {
       x: card.x + card.right.x * dx + card.down.x * dy,
@@ -842,7 +877,8 @@ function createSceneCommandMenu(engine, scene, groundYAt, screen, kind) {
   }
 
   function layout() {
-    if (!open || placingPreviewType) {
+    // Ghost placement keeps a Cancel control. The rest of the build menu hides.
+    if (!open || (placingPreviewType && kind !== 'build')) {
       hideChrome();
       return;
     }
@@ -862,13 +898,14 @@ function createSceneCommandMenu(engine, scene, groundYAt, screen, kind) {
       const rows = Math.max(n, CATEGORIES.length);
       const blockW = CAT_W + GAP + ROW_W;
       const blockH = rows * ROW_H + Math.max(0, rows - 1) * GAP;
-      const left = vw * 0.5 - blockW * 0.5;
-      const top = vh * 0.56 - blockH * 0.5;
+      const placed = blockNearBuilding(blockW, blockH, vw, vh);
+      const left = placed.left;
+      const top = placed.top;
       const catBlock = CATEGORIES.length * ROW_H + (CATEGORIES.length - 1) * GAP;
       const catTop = top + (blockH - catBlock) * 0.5;
       hubSx = left + CAT_W + GAP * 0.5;
       hubSy = top + blockH * 0.5;
-      headerIcon = { key: headerIconKey('agora'), ...headerHang(left, top, blockW) };
+      headerIcon = { key: headerIconKey('agora'), ...headerHang(left, top) };
       for (let i = 0; i < CATEGORIES.length; i++) {
         const cat = CATEGORIES[i];
         specs.push({
@@ -916,6 +953,18 @@ function createSceneCommandMenu(engine, scene, groundYAt, screen, kind) {
       const closeBottom = closeY + ROW_H;
       const extraH = Math.max(0, closeBottom - (top + blockH));
       board = { x: left - 10, y: top - 10, w: blockW + 20, h: blockH + 20 + extraH };
+      if (placingPreviewType) {
+        headerIcon = null;
+        const close = specs.find((s) => s.kind === 'close');
+        specs.length = 0;
+        if (close) {
+          close.name = 'Cancel';
+          specs.push(close);
+          board = { x: close.x - 10, y: close.y - 10, w: close.w + 20, h: close.h + 20 };
+        } else {
+          board = null;
+        }
+      }
     } else {
       const n = itemSlots.length;
       const cols = Math.max(1, columnsFor(n));
@@ -924,12 +973,13 @@ function createSceneCommandMenu(engine, scene, groundYAt, screen, kind) {
       const gridH = n > 0 ? rows * ROW_H + (rows - 1) * GAP : 0;
       const blockW = gridW;
       const blockH = (n > 0 ? gridH + GAP : 0) + ROW_H;
-      const left = vw * 0.5 - blockW * 0.5;
-      const top = vh * 0.56 - blockH * 0.5;
+      const placed = blockNearBuilding(blockW, blockH, vw, vh);
+      const left = placed.left;
+      const top = placed.top;
       hubSx = left - 48;
       hubSy = top + blockH * 0.5;
       if (activeBuildingType) {
-        headerIcon = { key: headerIconKey(activeBuildingType), ...headerHang(left, top, blockW) };
+        headerIcon = { key: headerIconKey(activeBuildingType), ...headerHang(left, top) };
       }
       for (let i = 0; i < n; i++) {
         const slot = itemSlots[i];
@@ -1241,7 +1291,6 @@ function createSceneCommandMenu(engine, scene, groundYAt, screen, kind) {
     anchorZ = z;
     if (kind === 'build') {
       screen._camera = buildingTypeOrCamera;
-      placingPreviewType = null;
       categoryLocked = false;
       hoverCat = null;
       rebuildItems();
@@ -1376,7 +1425,7 @@ function createSceneCommandMenu(engine, scene, groundYAt, screen, kind) {
   }
 
   function pickOptionAtRay(ray) {
-    if (!open || !ray || placingPreviewType) return null;
+    if (!open || !ray || (placingPreviewType && kind !== 'build')) return null;
     let best = null;
     let bestT = Infinity;
     for (const cell of cells) {
@@ -1395,7 +1444,7 @@ function createSceneCommandMenu(engine, scene, groundYAt, screen, kind) {
   }
 
   function hitAtRay(ray) {
-    if (!open || !ray || placingPreviewType) return false;
+    if (!open || !ray || (placingPreviewType && kind !== 'build')) return false;
     if (pickOptionAtRay(ray)) return true;
     if (board?.frame && hitRect(ray, {
       x: board.frame.x,
@@ -1428,7 +1477,7 @@ function createSceneCommandMenu(engine, scene, groundYAt, screen, kind) {
   }
 
   function stickTargets() {
-    if (!open || placingPreviewType || !cells.length) return null;
+    if (!open || !cells.length || (placingPreviewType && kind !== 'build')) return null;
     const inner = [];
     const outer = [];
     for (const cell of cells) {

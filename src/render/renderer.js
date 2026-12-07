@@ -5383,7 +5383,7 @@ export async function createRenderer(canvas, capacity, opts = {}) {
       return actionRadial.getArmed?.() ?? null;
     },
 
-    /** Hide radial chrome while ghost-placing; hub hole stays open on the agora. */
+    /** Hide build-menu chrome while ghost-placing; Cancel stays, and the agora hub still leaves placement. */
     setBuildingRadialCompact(typeId) {
       buildingRadial.setCompact?.(typeId || null);
     },

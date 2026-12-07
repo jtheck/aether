@@ -1,4 +1,6 @@
-// Live match browser - glass HUD lists any open game; the side menu is the full copy.
+// Open games are listed in the side menu. A quiet KOTH window also listens for
+// other modes; those matches open in the menu. The glass card is only the
+// in-lobby wait / join state.
 
 import { formatMatchTime, matchSecondsFromTick } from './simSession.js';
 import { MIN_LIVE_PLAYERS, SHARD_ANNOUNCE_MS } from '../koth/protocol.js';
@@ -261,14 +263,10 @@ export function setupKothLobby({
   onLobbyVisible,
 }) {
   const controls = document.getElementById('koth-controls');
-  const lobbyEl = document.getElementById('koth-lobby');
-  const listEl = document.getElementById('koth-lobby-list');
-  const emptyEl = document.getElementById('koth-lobby-empty');
   const waitingEl = document.getElementById('koth-waiting');
   const waitingTitle = document.getElementById('koth-waiting-title');
   const waitingMeta = document.getElementById('koth-waiting-meta');
   const waitingPlayers = document.getElementById('koth-waiting-players');
-  const start = document.getElementById('koth-start');
   const join = document.getElementById('koth-join');
   const menuKoth = document.getElementById('menu-koth');
   const menuBrowse = document.getElementById('menu-koth-browse');
@@ -286,7 +284,7 @@ export function setupKothLobby({
     el.textContent = requirement;
   }
 
-  if (!controls || !lobbyEl || !listEl || !emptyEl || !start || !join) return { refresh() {} };
+  if (!controls || !waitingEl || !join) return { refresh() {} };
 
   if (!kothShard) {
     controls.hidden = true;
@@ -298,9 +296,11 @@ export function setupKothLobby({
 
   let kothEmptySince = 0;
 
-  function paintLists(kothLobbies, extra = []) {
-    syncLobbyList(listEl, emptyEl, kothLobbies.concat(extra));
+  function paintMenu(kothLobbies, widen) {
     if (menuList) syncLobbyList(menuList, menuEmpty, kothLobbies, 'btn koth-lobby-row');
+    if (!menuEmpty) return;
+    const text = widen ? 'Listening for other games…' : 'Listening for King of the Hill…';
+    if (menuEmpty.textContent !== text) menuEmpty.textContent = text;
   }
 
   function syncTypeFallback(want) {
@@ -358,26 +358,25 @@ export function setupKothLobby({
 
     if (browsing && !canJoin && !showWaiting) {
       const kothLobbies = kothShard.listLiveLobbies?.() ?? [];
+      let widen = false;
       if (kothLobbies.length > 0) {
         kothEmptySince = 0;
         syncTypeFallback(false);
       } else {
         if (!kothEmptySince) kothEmptySince = Date.now();
-        const emptyForMs = Date.now() - kothEmptySince;
-        syncTypeFallback(shouldAutoListenTypeLobbies({
+        widen = shouldAutoListenTypeLobbies({
           browsing: true,
           parked: Boolean(presence.parked),
           typeLobbyActive,
           kothCount: 0,
-          emptyForMs,
-        }));
+          emptyForMs: Date.now() - kothEmptySince,
+        });
+        syncTypeFallback(widen);
       }
-      const typeLobbies = kothLobbies.length === 0 ? collectTypeBrowseLobbies(gameLobby) : [];
-      setHidden(controls, false);
-      setHidden(lobbyEl, false);
+      setHidden(controls, true);
       setHidden(waitingEl, true);
       setHidden(join, true);
-      paintLists(kothLobbies, typeLobbies);
+      paintMenu(kothLobbies, widen);
       setHidden(menuBrowse, false);
       setHidden(menuLive, true);
       return;
@@ -388,7 +387,6 @@ export function setupKothLobby({
 
     if (showWaiting || canJoin) {
       setHidden(controls, false);
-      setHidden(lobbyEl, true);
       setHidden(waitingEl, false);
       setHidden(join, !canJoin);
       if (canJoin) setText(join, presence.joinLabel || kothShard.joinActionLabel?.() || 'Join Match');
@@ -424,12 +422,10 @@ export function setupKothLobby({
     onCloseMenu?.();
     onLobbyVisible?.();
     btn.disabled = true;
-    if (start) start.disabled = true;
     if (menuStart) menuStart.disabled = true;
     Promise.resolve(kothShard.startLiveLobby?.()).catch((err) => {
       console.error('[KOTH] lobby start failed', err);
     }).finally(() => {
-      if (start) start.disabled = false;
       if (menuStart) menuStart.disabled = false;
       refresh();
     });
@@ -455,13 +451,9 @@ export function setupKothLobby({
     }
   }
 
-  listEl.addEventListener('click', (e) => {
-    joinRow(e.target instanceof Element ? e.target.closest('[data-browse-id], [data-match-id]') : null);
-  });
   menuList?.addEventListener('click', (e) => {
     joinRow(e.target instanceof Element ? e.target.closest('[data-browse-id], [data-match-id]') : null);
   });
-  start.addEventListener('click', () => startLobby(start));
   menuStart?.addEventListener('click', () => startLobby(menuStart));
   join.addEventListener('click', claimSeat);
   menuClaim?.addEventListener('click', claimSeat);

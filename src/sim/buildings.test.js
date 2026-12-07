@@ -60,7 +60,7 @@ import {
 } from './buildings.js';
 import { menuGateState } from './menuGate.js';
 import { POP_PER_VILLAGE } from './pop.js';
-import { buildingProductionSystem } from './buildingProduction.js';
+import { buildingProductionSystem, villageVillagerProgress } from './buildingProduction.js';
 import { takeStorageOverflow } from './storage.js';
 import { createAgoras } from './agora.js';
 import { UNIT, getUnitCost } from './unitTypes.js';
@@ -1081,7 +1081,7 @@ describe('village and workshop menus', () => {
     assert.equal(w.count, before + 2, 'the second villager arrives on time');
   });
 
-  it('skips a trickle when the owner cannot afford the villager', () => {
+  it('holds a ready villager until the owner can pay', () => {
     const w = createWorld(28);
     w.buildings = [];
     const field = buildField(28, { width: 64, height: 64 });
@@ -1100,18 +1100,29 @@ describe('village and workshop menus', () => {
     const before = w.count;
     const firstWait = VILLAGE_VILLAGER_TICKS - VILLAGE_FIRST_VILLAGER_ACC;
     for (let i = 0; i < firstWait; i++) buildingProductionSystem(w, field);
-    assert.equal(w.count, before, 'unaffordable trickle is skipped');
+    assert.equal(w.count, before, 'unpaid villager stays in the village');
     assert.equal(getResource(w, 0, 'food'), 0, 'broke trickle spends nothing');
-    assert.equal(w.buildings[0].villageSpawnAcc, 0, 'timer resets after a miss');
+    assert.equal(
+      w.buildings[0].villageSpawnAcc,
+      VILLAGE_VILLAGER_TICKS * 2,
+      'timer sits at the end of the interval',
+    );
+    assert.equal(villageVillagerProgress(w, w.buildings[0]), 1, 'the villager pad stays full');
     const flash = takeStorageOverflow(w);
     assert.equal(flash?.length, 1);
     assert.equal(flash[0].kind, 'food');
     assert.equal(flash[0].hint, '1');
     assert.equal(flash[0].tone, 'short');
+    for (let i = 0; i < 40; i++) buildingProductionSystem(w, field);
+    assert.equal(w.count, before, 'waiting does not drop the villager');
+    assert.equal(w.buildings[0].villageSpawnAcc, VILLAGE_VILLAGER_TICKS * 2);
+    assert.equal(takeStorageOverflow(w), null, 'the short flash does not repeat every tick');
     addResource(w, 0, 'food', getUnitCost(UNIT.VILLAGER).food | 0);
-    for (let i = 0; i < VILLAGE_VILLAGER_TICKS; i++) buildingProductionSystem(w, field);
-    assert.equal(w.count, before + 1, 'next interval spawns once funded');
-    assert.equal(getResource(w, 0, 'food'), 0, 'funded trickle spends the villager cost');
+    buildingProductionSystem(w, field);
+    assert.equal(w.count, before + 1, 'food releases the waiting villager');
+    assert.equal(w.type[before], UNIT.VILLAGER);
+    assert.equal(getResource(w, 0, 'food'), 0, 'release spends the villager cost');
+    assert.equal(w.buildings[0].villageSpawnAcc, 0, 'the next villager starts from empty');
   });
 
   it('rejects training villagers or workshop engineers', () => {

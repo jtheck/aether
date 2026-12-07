@@ -119,14 +119,17 @@ describe('createXrSelect', () => {
     }
   }
 
-  it('hides the beam until select is pressed; the action button does not select', () => {
+  it('trigger and grip both arm the select gesture', () => {
     const h = harness();
     h.right.action(true);
     h.step();
-    assert.equal(h.shown.length, 0);
-    h.right.select(true);
-    h.step();
     assert.ok(h.lastShown('right')?.ray);
+    assert.equal(h.select.isActive('right'), true);
+    h.right.action(false);
+    h.step();
+    assert.equal(h.select.isActive('right'), false);
+    h.right.trigger(true);
+    h.step();
     assert.equal(h.select.isActive('right'), true);
     assert.equal(h.select.isActive('left'), false);
   });

@@ -1,11 +1,12 @@
 // Headset control scheme for Quest Touch (two face buttons per hand,
-// stick + click, grip, trigger). When XR_SWAP_TRIGGER_GRIP is on, trigger and
-// grip swap the roles below.
+// stick + click, grip, trigger). The index trigger and the grip are the same
+// pointer on each hand.
 //
-//   Select button   tap picks under the beam, hold and sweep lassoes.
-//                   Holding the other select button still makes a release additive.
-//   Left action     force-move at the left beam; held repeats.
-//   Right action    attack-move at the right beam; held repeats.
+//   Pointer         tap on a unit, building, or rally flag selects.
+//                   tap on open ground is the hand's order. Left force-moves,
+//                   right attack-moves. A hold on open ground repeats that
+//                   order. Hold and sweep lassoes.
+//                   Holding the other pointer still makes a release additive.
 //                   A selected production building plants a train rally
 //                   (force-move / attack-move) even while its action pie is open.
 //   Face primary    unit ability at that hand's beam; held repeats (see controlMods).
@@ -19,19 +20,20 @@
 //                   click. Left stick click (hold) steps those four heights on a repeat timer.
 //                   Neither click takes the sticks off pan.
 // Wrist pads: control-group triangles in a row up the arm, pause on that
-// same face. The other hand's ray draws a dot on the row; its action
-// button taps the pad. Face A/B/X/Y stay on the controller, not the bracer.
+// same face. The other hand's ray draws a dot on the row; either pointer
+// button taps the pad. Both buttons together add. Face A/B/X/Y stay on
+// the controller, not the bracer.
 //
 // Pie menu open (agora build / building actions): point a beam at a slice.
-// Action or select on that slice picks it. Holding either on a unit keeps
-// queuing. An action press that misses the pie issues the same order as in
-// play (rally when buildings are selected).
+// Either pointer button on that slice picks it. Holding either on a unit keeps
+// queuing. A press that misses the pie does the same as in play: select if
+// the beam is on a unit or building, otherwise the hand's order.
 // The sticks keep panning, turning, and lifting while a pie is open.
 // Ghost-place: the beam walks the ghost. Facing is where the beam sits
-// inside the plot. Either action button stamps. X / A backs out, and so does a
-// select sweep that catches nothing. A select tap does not select.
+// inside the plot. Either pointer button stamps. X / A backs out, and so does a
+// sweep that catches nothing. A tap does not select.
 // Bracer + a short aim stub stay on while controllers track; full beam length
-// when the select button or trigger touch is down, or in a pie / ghost-place.
+// when a pointer button or trigger touch is down, or in a pie / ghost-place.
 
 import { heldRepeat } from './input/gamepad.js';
 import {
@@ -45,7 +47,8 @@ import {
 import {
   questActionDown,
   questActionHeld,
-  questActionUp,
+  questPointerChord,
+  questPointerReleased,
   questSelectDown,
   questSelectHeldPad,
 } from './xrQuestButtons.js';
@@ -82,7 +85,13 @@ export function createXrControls({
   onPauseToggle,
   now = () => performance.now(),
 }) {
-  const select = createXrSelect({ renderer, getInput });
+  /** This hold already issued an order, so the release must not also select. */
+  const orderLatched = { left: false, right: false };
+  const select = createXrSelect({
+    renderer,
+    getInput,
+    onTap: (tap) => onPointerTap(tap),
+  });
   /** Last frame's buttons per hand. */
   const prev = { left: blankHand(), right: blankHand() };
   /** Hand that walks the ghost and wins pie hover. */
@@ -102,6 +111,24 @@ export function createXrControls({
   const orderHold = { left: 0, right: 0 };
   const orderHeldAt = { left: 0, right: 0 };
   const orderLastAt = { left: 0, right: 0 };
+
+  function onPointerTap(tap) {
+    const hand = tap.hand === 'left' ? 'left' : 'right';
+    if (orderLatched[hand]) {
+      orderLatched[hand] = false;
+      return;
+    }
+    const input = getInput();
+    if (!input || !tap.ray) return;
+    if (input.wouldSelectAtRay?.(tap.ray, tap.assist)) {
+      input.selectAtRay?.(tap.ray, tap.add, tap.assist, { keepOnMiss: true });
+      return;
+    }
+    const ordered = hand === 'left'
+      ? input.forceMoveAtRay?.(tap.ray)
+      : input.attackMoveAtRay?.(tap.ray);
+    if (!ordered && !tap.add) input.selectAtRay?.(tap.ray, false, null);
+  }
 
   function clearTrainHold() {
     trainHold = { id: null, heldAt: 0, lastAt: 0 };
@@ -181,9 +208,9 @@ export function createXrControls({
     for (const hand of HANDS) {
       const otherName = hand === 'left' ? 'right' : 'left';
       const other = hands[otherName];
-      if (questActionDown(other.down) || questActionUp(other.up)) {
+      if (questActionDown(other.down) || questPointerReleased(other.up, other.held)) {
         const heldId = wristGroupHold[otherName];
-        if (questActionUp(other.up) && heldId != null) {
+        if (questPointerReleased(other.up, other.held) && heldId != null) {
           input.handleControlGroupUp?.(heldId);
           wristGroupHold[otherName] = null;
           used[otherName] = true;
@@ -213,7 +240,7 @@ export function createXrControls({
       const gid = wristControlGroupId(hand, hit);
       if (gid == null) continue;
       wristGroupHold[otherName] = gid;
-      if (questSelectHeldPad(other.held)) input.handleControlGroupDown?.(gid, { addNow: true });
+      if (questPointerChord(other.held)) input.handleControlGroupDown?.(gid, { addNow: true });
       else input.pressControlGroup?.(gid);
     }
     return used;
@@ -259,12 +286,17 @@ export function createXrControls({
     issueTriggerOrders(input, hands, used);
   }
 
-  /** Left force-moves, right attack-moves. Held action buttons repeat on a timer. */
+  /**
+   * Left force-moves, right attack-moves, but only while the pointer is on
+   * open ground. The press itself waits: a tap orders on release, a hold
+   * repeats after the initial beat, a sweep lassoes instead.
+   */
   function issueTriggerOrders(input, hands, used) {
     const t = now();
     for (const hand of HANDS) {
       const h = hands[hand];
-      const on = questActionHeld(h.held) && !used[hand] && h.ray ? 1 : 0;
+      const blocked = select.blocksOrder(hand, input);
+      const on = questActionHeld(h.held) && !used[hand] && h.ray && !blocked ? 1 : 0;
       const rep = heldRepeat(
         on,
         orderHold[hand],
@@ -274,10 +306,12 @@ export function createXrControls({
         XR_HELD_ORDER_INITIAL_MS,
         XR_HELD_ORDER_REPEAT_MS,
       );
+      const leading = rep.fire && orderHold[hand] === 0;
       orderHold[hand] = on;
       orderHeldAt[hand] = rep.heldAt;
       orderLastAt[hand] = rep.lastAt;
-      if (!rep.fire) continue;
+      if (!rep.fire || leading) continue;
+      orderLatched[hand] = true;
       if (hand === 'left') input.forceMoveAtRay?.(h.ray);
       else input.attackMoveAtRay?.(h.ray);
     }

@@ -70,7 +70,7 @@ function harness() {
     calls.push({ kind, args });
     return true;
   };
-  const state = { placing: false, radial: false, anchor: null, beamPick: null };
+  const state = { placing: false, radial: false, anchor: null, beamPick: null, selectHit: false };
   const renderer = {
     groundHeight: () => 0,
     rayToGround: (ray) => {
@@ -82,7 +82,11 @@ function harness() {
   };
   const input = {
     groundLoopSelect: note('loop'),
-    selectAtRay: note('select'),
+    selectAtRay: (...args) => {
+      calls.push({ kind: 'select', args });
+      return !!state.selectHit;
+    },
+    wouldSelectAtRay: () => !!state.selectHit,
     attackMoveAtRay: note('attackMove'),
     forceMoveAtRay: note('forceMove'),
     castAbilityAtRay: note('cast'),
@@ -151,9 +155,12 @@ describe('xr controls: play', () => {
     assert.ok(h.of('attackMove')[0].args[0].dx > 0);
   });
 
-  it('a held action button repeats attack-/force-move on a timer', () => {
+  it('a held pointer on open ground repeats attack-/force-move after the first beat', () => {
     const h = harness();
-    h.right.action(true);
+    h.right.trigger(true);
+    h.step();
+    assert.equal(h.of('attackMove').length, 0);
+    h.advance(XR_HELD_ORDER_REPEAT_MS);
     h.step();
     assert.equal(h.of('attackMove').length, 1);
     h.advance(XR_HELD_ORDER_REPEAT_MS);
@@ -263,11 +270,27 @@ describe('xr controls: holds', () => {
     assert.equal(h.altitudes.length, 1);
   });
 
-  it('select selects; action buttons never select', () => {
+  it('trigger and grip both order open ground on the hand that pressed', () => {
     const h = harness();
-    tap(h, h.right.action);
-    tap(h, h.right.select);
-    assert.deepEqual(h.kinds(), ['attackMove', 'select']);
+    h.left.aim(-20, 0);
+    h.right.aim(30, 0);
+    tap(h, h.left.trigger);
+    tap(h, h.right.grip);
+    assert.deepEqual(h.kinds(), ['forceMove', 'attackMove']);
+    assert.ok(h.of('forceMove')[0].args[0].dx < 0);
+    assert.ok(h.of('attackMove')[0].args[0].dx > 0);
+  });
+
+  it('a pointer tap selects when the beam is on a unit and orders when it is not', () => {
+    const h = harness();
+    tap(h, h.right.trigger);
+    assert.deepEqual(h.kinds(), ['attackMove']);
+    h.state.selectHit = true;
+    tap(h, h.right.grip);
+    tap(h, h.left.trigger);
+    assert.equal(h.of('select').length, 2);
+    assert.equal(h.of('attackMove').length, 1);
+    assert.equal(h.of('forceMove').length, 0);
   });
 });
 
@@ -304,11 +327,17 @@ describe('xr controls: pie menu', () => {
     assert.equal(h.of('select').length, 0);
   });
 
-  it('select off the menu still selects', () => {
+  it('off the menu, a unit tap selects and open ground orders', () => {
     const h = harness();
     h.state.radial = true;
-    tap(h, h.right.select);
+    h.state.selectHit = true;
+    tap(h, h.right.trigger);
     assert.equal(h.of('select').length, 1);
+    assert.equal(h.of('attackMove').length, 0);
+    h.state.selectHit = false;
+    tap(h, h.right.grip);
+    assert.equal(h.of('select').length, 1);
+    assert.equal(h.of('attackMove').length, 1);
   });
 
   it('only re-sends hover when the pick changes', () => {
@@ -390,12 +419,13 @@ describe('xr controls: ghost-place', () => {
     assert.equal(h.of('attackMove').length, 0);
   });
 
-  it('select held does not select, and the beam keeps walking the ghost', () => {
+  it('either pointer stamps the ghost, and a hold does not select', () => {
     const h = harness();
     h.state.placing = true;
     h.right.select(true);
     h.right.aim(40, 0);
     h.step();
+    assert.equal(h.of('confirmPlace').length, 1);
     assert.equal(h.of('preview').length, 1);
     assert.equal(h.of('rotate').length, 0);
     assert.equal(h.of('select').length, 0);
@@ -403,14 +433,16 @@ describe('xr controls: ghost-place', () => {
     h.step();
     assert.equal(h.of('preview').length, 2);
     assert.equal(h.of('select').length, 0);
+    assert.equal(h.of('confirmPlace').length, 1);
   });
 
-  it('a select tap does not select while the ghost is out', () => {
+  it('a pointer tap stamps the ghost and does not select', () => {
     const h = harness();
     h.state.placing = true;
-    tap(h, h.right.select);
+    tap(h, h.right.trigger);
     assert.equal(h.of('select').length, 0);
     assert.equal(h.of('loop').length, 0);
+    assert.equal(h.of('confirmPlace').length, 1);
   });
 
   it('a select sweep while placing lassoes the field', () => {

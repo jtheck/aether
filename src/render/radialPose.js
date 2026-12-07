@@ -545,6 +545,38 @@ export function fitRadialMenuXr(opts) {
  */
 export const MENU_OVERLAY_DEPTH = 1.25;
 
+/** Air between a building's screen point and the bottom of the command panel. */
+export const COMMAND_PANEL_GAP = 28;
+/** Keep this much of the viewport around a loosely clamped command panel. */
+export const COMMAND_PANEL_MARGIN = 20;
+
+/**
+ * Sit a command panel just above a screen point (the building), then slide it
+ * back inside the viewport. It follows the building and only lets go at the
+ * edges, so it is not locked to the middle of the view.
+ * @returns {{ left: number, top: number }}
+ */
+export function layoutBlockNearPoint(
+  ax,
+  ay,
+  blockW,
+  blockH,
+  vw,
+  vh,
+  gap = COMMAND_PANEL_GAP,
+  margin = COMMAND_PANEL_MARGIN,
+) {
+  let left = ax - blockW * 0.5;
+  let top = ay - blockH - gap;
+  const maxLeft = Math.max(margin, vw - margin - blockW);
+  const maxTop = Math.max(margin, vh - margin - blockH);
+  if (left < margin) left = margin;
+  if (left > maxLeft) left = maxLeft;
+  if (top < margin) top = margin;
+  if (top > maxTop) top = maxTop;
+  return { left, top };
+}
+
 /**
  * One world point for every radial-menu mesh. Transparent sort uses the mesh
  * origin, so a shared point gives the whole menu one distance and render

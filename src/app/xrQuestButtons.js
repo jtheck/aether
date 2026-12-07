@@ -1,30 +1,44 @@
-import { XR_SWAP_TRIGGER_GRIP } from './controlMods.js';
+// Index trigger and grip are the same pointer. A tap on a unit, building, or
+// rally flag selects. A tap on open ground is that hand's order (left
+// force-move, right attack-move). A sweep lassoes. Either finger does it.
 
-/** Whether the select / lasso button is held on this XR input source. */
+/** Whether either pointer button is held on this XR input source. */
 export function questSelectHeld(src) {
   if (!src) return false;
-  if (XR_SWAP_TRIGGER_GRIP) return !!(src.gamepad?.buttons?.[0]?.pressed);
-  return !!(src.gamepad?.buttons?.[1]?.pressed || src.squeezing);
+  return !!(
+    src.gamepad?.buttons?.[0]?.pressed
+    || src.gamepad?.buttons?.[1]?.pressed
+    || src.squeezing
+  );
 }
 
-/** Edge-pressed on the force-move / attack-move / pie-pick button. */
+/** Edge on the trigger or the grip. */
 export function questActionDown(d) {
-  return XR_SWAP_TRIGGER_GRIP ? !!d.grip : !!d.trigger;
+  return !!(d.trigger || d.grip);
 }
 
 export function questActionHeld(held) {
-  return XR_SWAP_TRIGGER_GRIP ? held.grip : held.trigger;
+  return !!(held.trigger || held.grip);
 }
 
 export function questActionUp(u) {
-  return XR_SWAP_TRIGGER_GRIP ? !!u.grip : !!u.trigger;
+  return !!(u.trigger || u.grip);
 }
 
-/** Edge-pressed on the select button (pie slice tap off-menu still goes through xrSelect). */
+/** True on the frame the last of the two pointer buttons lets go. */
+export function questPointerReleased(up, held) {
+  return questActionUp(up) && !questActionHeld(held);
+}
+
+/** Both pointer buttons down: the old select-plus-action chord (additive group). */
+export function questPointerChord(held) {
+  return !!(held?.trigger && held?.grip);
+}
+
 export function questSelectDown(d) {
-  return XR_SWAP_TRIGGER_GRIP ? !!d.trigger : !!d.grip;
+  return questActionDown(d);
 }
 
 export function questSelectHeldPad(held) {
-  return XR_SWAP_TRIGGER_GRIP ? held.trigger : held.grip;
+  return questActionHeld(held);
 }

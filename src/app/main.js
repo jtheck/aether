@@ -2161,7 +2161,7 @@ async function bootGame(canvas, bootCfg, { stress, animStress = 0, armyPerSide =
 
   /**
    * While ghost-placing a silo: attach-range rings on every live source
-   * (camp / mine / farm), plus a matching ring on the ghost. Buildings the
+   * (camp / mine / farm / well), plus a matching ring on the ghost. Buildings the
    * ghost can attach to get a collar and a draped link.
    */
   function syncSiloPlacePreview() {
@@ -2236,6 +2236,7 @@ async function bootGame(canvas, bootCfg, { stress, animStress = 0, armyPerSide =
       if (b.type === 'silo') {
         const sources = sourcesAttachedToSilo(buildings, b, 'world');
         for (let s = 0; s < sources.length; s++) {
+          if (!DROP_OFF_TYPES.has(sources[s].type)) continue;
           keys.add(`${b.owner}:${sources[s].type}`);
         }
       }
@@ -4041,6 +4042,12 @@ async function bootGame(canvas, bootCfg, { stress, animStress = 0, armyPerSide =
         return;
       }
       if (picked.kind === 'close') {
+        // While a ghost is up this control is Cancel: leave placement and
+        // return to the build menu. Otherwise it closes the menu.
+        if (placingType) {
+          inputApi.cancelPlacement?.();
+          return;
+        }
         closeRadial();
         return;
       }

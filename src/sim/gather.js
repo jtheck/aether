@@ -351,7 +351,7 @@ export function depositDropOffAt(w, owner, x, y) {
       if (!buildingIsFinished(bd)) continue;
       if (bd.hp != null && (bd.hp | 0) <= 0) continue;
       if (DEPOSIT_TYPES.has(bd.type)) take(bd.x, bd.z, BUILDING_FOOTPRINTS[bd.type]);
-      else if (bd.type === 'silo' && siloIsAttached(buildings, bd, 'fixed')) {
+      else if (bd.type === 'silo' && siloIsAttached(buildings, bd, 'fixed', w)) {
         take(bd.x, bd.z, BUILDING_FOOTPRINTS.silo);
       }
     }
@@ -598,7 +598,7 @@ export function nearestDropOff(w, owner, px, py) {
       if (bd.hp != null && (bd.hp | 0) <= 0) continue;
       if (bd.owner !== owner) continue;
       if (DEPOSIT_TYPES.has(bd.type)) consider(bd.x, bd.z);
-      else if (bd.type === 'silo' && siloIsAttached(buildings, bd, 'fixed')) consider(bd.x, bd.z);
+      else if (bd.type === 'silo' && siloIsAttached(buildings, bd, 'fixed', w)) consider(bd.x, bd.z);
     }
   }
   return found ? { x: bestX, y: bestY } : null;
@@ -805,11 +805,11 @@ function baseWorkRadiusWorld(w, b) {
   return base + eng * ENGINEER_RADIUS_BONUS_F;
 }
 
-function inDropOffReachWorld(buildings, b, x, z, radius) {
+function inDropOffReachWorld(buildings, b, x, z, radius, ctx) {
   const dx = x - b.x;
   const dz = z - b.z;
   if (dx * dx + dz * dz <= radius * radius) return true;
-  const silos = silosAttachedTo(buildings, b, 'world');
+  const silos = silosAttachedTo(buildings, b, 'world', ctx);
   if (!silos.length) return false;
   const siloR = siloWorkRadiusWorld(radius);
   const siloR2 = siloR * siloR;
@@ -827,7 +827,7 @@ function countVillagersInReach(w, b, radius) {
   let n = 0;
   for (let i = 0; i < w.count; i++) {
     if (!w.alive[i] || w.owner[i] !== b.owner || w.type[i] !== UNIT.VILLAGER) continue;
-    if (inDropOffReach(buildings, b, w.px[i], w.py[i], radius)) n++;
+    if (inDropOffReach(buildings, b, w.px[i], w.py[i], radius, w)) n++;
   }
   return n;
 }
@@ -839,7 +839,7 @@ function countVillagersInReachWorld(w, b, buildings, radius) {
     if (!w.alive[i] || w.owner[i] !== b.owner || w.type[i] !== UNIT.VILLAGER) continue;
     const x = fx.toFloat(w.px[i]);
     const z = fx.toFloat(w.py[i]);
-    if (inDropOffReachWorld(list, b, x, z, radius)) n++;
+    if (inDropOffReachWorld(list, b, x, z, radius, w)) n++;
   }
   return n;
 }
@@ -991,10 +991,10 @@ function siloWorkRadiusFx(sourceRadius) {
  * True when (px, py) sits inside the drop-off's work circle or any attached
  * silo's copy of that circle.
  */
-function inDropOffReach(buildings, b, px, py, radius) {
+function inDropOffReach(buildings, b, px, py, radius, ctx) {
   const radiusSq = fx.mul(radius, radius);
   if (fx.dist2(px, py, b.x, b.z) <= radiusSq) return true;
-  const silos = silosAttachedTo(buildings, b, 'fixed');
+  const silos = silosAttachedTo(buildings, b, 'fixed', ctx);
   if (!silos.length) return false;
   const siloR = siloWorkRadiusFx(radius);
   const siloR2 = fx.mul(siloR, siloR);
@@ -1045,10 +1045,10 @@ function nearestNodeWithinRadius(field, b, radius, fromX, fromY, wantClass) {
  * silo's circle. Farms keep searching from the plot only so a silo does not
  * steal a neighbor farm's food tile.
  */
-function nearestNodeForDropOff(field, buildings, b, radius, fromX, fromY, wantClass) {
+function nearestNodeForDropOff(field, buildings, b, radius, fromX, fromY, wantClass, ctx) {
   const own = nearestNodeWithinRadius(field, b, radius, fromX, fromY, wantClass);
   if (wantClass === NODE_FOOD) return own;
-  const silos = silosAttachedTo(buildings, b, 'fixed');
+  const silos = silosAttachedTo(buildings, b, 'fixed', ctx);
   if (!silos.length) return own;
   const width = field.width | 0;
   let best = own;
@@ -1098,7 +1098,7 @@ export function withinDropOffWorkReach(w, field, b, px, py) {
   const buildings = w.buildings;
   if (!buildings) return false;
   const radius = campWorkRadius(w, b, field);
-  return inDropOffReach(buildings, b, px, py, radius);
+  return inDropOffReach(buildings, b, px, py, radius, w);
 }
 
 /**
@@ -1117,7 +1117,7 @@ export function dropOffNodeNear(w, field, b, fromX, fromY) {
   const wantClass = dropOffNodeClass(b.type);
   if (wantClass < 0 || wantClass === NODE_FOOD) return -1;
   const radius = campWorkRadius(w, b, field);
-  return nearestNodeForDropOff(field, w.buildings, b, radius, fromX, fromY, wantClass);
+  return nearestNodeForDropOff(field, w.buildings, b, radius, fromX, fromY, wantClass, w);
 }
 
 /** Crew slots a recruiting camp / mine / farm still has open (0 when it can't recruit). */
@@ -1135,7 +1135,7 @@ export function dropOffHasNodes(w, field, b) {
   const wantClass = dropOffNodeClass(b.type);
   if (wantClass < 0) return false;
   const radius = campWorkRadius(w, b, field);
-  return nearestNodeForDropOff(field, w.buildings, b, radius, b.x, b.z, wantClass) >= 0;
+  return nearestNodeForDropOff(field, w.buildings, b, radius, b.x, b.z, wantClass, w) >= 0;
 }
 
 /** True when (px, py) is inside the reach of a drop-off that would recruit. */
@@ -1147,7 +1147,7 @@ export function villagerWithinAutoAssignReach(w, field, owner, px, py) {
     if ((b.owner | 0) !== (owner | 0)) continue;
     if (!dropOffCanRecruit(w, field, b)) continue;
     const radius = campWorkRadius(w, b, field);
-    if (inDropOffReach(buildings, b, px, py, radius)) return true;
+    if (inDropOffReach(buildings, b, px, py, radius, w)) return true;
   }
   return false;
 }
@@ -1173,7 +1173,7 @@ function farmClaimCandidate(w, field, b, i) {
   if (w.order[i] !== ORDER.IDLE) return false;
   if ((w.carriedAmt[i] | 0) > 0) return false;
   const radius = campWorkRadius(w, b, field);
-  return inDropOffReach(w.buildings, b, w.px[i], w.py[i], radius);
+  return inDropOffReach(w.buildings, b, w.px[i], w.py[i], radius, w);
 }
 
 /**
@@ -1259,8 +1259,8 @@ export function campAutoAssignSystem(w, field) {
       if (w.manualHold?.[i]) continue;
       if (w.order[i] !== ORDER.IDLE) continue;
       if ((w.carriedAmt[i] | 0) > 0) continue; // sendIdleCarriersHome owns these
-      if (!inDropOffReach(w.buildings, b, w.px[i], w.py[i], radius)) continue;
-      const tile = nearestNodeForDropOff(field, w.buildings, b, radius, w.px[i], w.py[i], wantClass);
+      if (!inDropOffReach(w.buildings, b, w.px[i], w.py[i], radius, w)) continue;
+      const tile = nearestNodeForDropOff(field, w.buildings, b, radius, w.px[i], w.py[i], wantClass, w);
       if (tile < 0) break; // no matching nodes in reach - nothing to recruit for
       beginGather(w, field, i, tile);
       workers++;

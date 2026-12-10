@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { DRAG_THRESHOLD_PX } from './dragThreshold.js';
 import {
   CENTER_PAN_HOLD_MS,
   createTouchAdapter,
@@ -28,6 +29,7 @@ function makeHarness(hud = {}) {
   const pans = [];
   const downs = [];
   const ups = [];
+  const forces = [];
   const camera = {
     rotateBy(d) { rotates.push(d); },
     nudgeRotate(d) { rotates.push(d); },
@@ -46,11 +48,11 @@ function makeHarness(hud = {}) {
     handlePointerUp(e) { ups.push({ x: e.clientX, y: e.clientY }); },
     handlePointerMove() {},
     cancelDrag() {},
-    forceMoveAt() {},
+    forceMoveAt(x, y) { forces.push({ x, y }); },
     backOutBuildUi: () => false,
   };
   const touch = createTouchAdapter({ canvas: fakeCanvas(), camera, game });
-  return { touch, rotates, zooms, pans, downs, ups };
+  return { touch, rotates, zooms, pans, downs, ups, forces };
 }
 
 function ptr(partial) {
@@ -369,5 +371,119 @@ describe('touch camera chord latch', () => {
     assert.ok(first > 0);
     assert.ok(follow > first);
     assert.ok(first < PINCH_ANGLE_DEADZONE_RAD * 4);
+  });
+});
+
+describe('selection drag before pan lock', () => {
+  it('a drag that is already moving stays a selection box', async () => {
+    const { touch, pans, downs } = makeHarness();
+    touch.handlePointerDown(ptr({ clientX: 400, clientY: 300 }));
+    await sleep(40);
+    touch.handlePointerMove(ptr({ type: 'pointermove', clientX: 408, clientY: 300 }));
+    await sleep(CENTER_PAN_HOLD_MS + 40);
+    touch.handlePointerMove(ptr({
+      type: 'pointermove',
+      clientX: 400 + DRAG_THRESHOLD_PX + 8,
+      clientY: 300,
+    }));
+    assert.equal(pans.length, 0);
+    assert.equal(downs.length, 1);
+  });
+});
+
+describe('second finger during a one-finger pan', () => {
+  async function lockPan(touch) {
+    touch.handlePointerDown(ptr({ pointerId: 1, clientX: 300, clientY: 300 }));
+    await sleep(CENTER_PAN_HOLD_MS + 30);
+  }
+
+  it('a planted second finger keeps the pan and does not select', async () => {
+    const { touch, pans, zooms, rotates, downs, forces } = makeHarness();
+    await lockPan(touch);
+    touch.handlePointerDown(ptr({ pointerId: 2, clientX: 400, clientY: 300 }));
+    touch.handlePointerMove(ptr({ pointerId: 1, type: 'pointermove', clientX: 300, clientY: 360 }));
+    assert.ok(pans.length > 0);
+    assert.equal(zooms.length, 0);
+    assert.equal(rotates.length, 0);
+    assert.equal(downs.length, 0);
+    touch.handlePointerUp(ptr({ pointerId: 2, type: 'pointerup', clientX: 400, clientY: 300 }));
+    assert.equal(forces.length, 0);
+    assert.equal(downs.length, 0);
+    const n = pans.length;
+    touch.handlePointerMove(ptr({ pointerId: 1, type: 'pointermove', clientX: 300, clientY: 420 }));
+    assert.ok(pans.length > n);
+  });
+
+  it('moving the second finger zooms instead of selecting', async () => {
+    const { touch, zooms, downs, forces } = makeHarness();
+    await lockPan(touch);
+    touch.handlePointerDown(ptr({ pointerId: 2, clientX: 400, clientY: 300 }));
+    touch.handlePointerMove(ptr({
+      pointerId: 2,
+      type: 'pointermove',
+      clientX: 400 + PINCH_DIST_DEADZONE_PX + 24,
+      clientY: 300,
+    }));
+    assert.ok(Math.abs(zooms.reduce((s, d) => s + d, 0)) > 0);
+    assert.equal(downs.length, 0);
+    assert.equal(forces.length, 0);
+    touch.handlePointerUp(ptr({
+      pointerId: 2,
+      type: 'pointerup',
+      clientX: 400 + PINCH_DIST_DEADZONE_PX + 24,
+      clientY: 300,
+    }));
+    assert.equal(forces.length, 0);
+    assert.equal(downs.length, 0);
+  });
+
+  it('moving the second finger rotates instead of selecting', async () => {
+    const { touch, rotates, downs } = makeHarness();
+    await lockPan(touch);
+    touch.handlePointerDown(ptr({ pointerId: 2, clientX: 400, clientY: 300 }));
+    touch.handlePointerMove(ptr({ pointerId: 2, type: 'pointermove', clientX: 399, clientY: 312 }));
+    assert.ok(Math.abs(rotates.reduce((s, d) => s + d, 0)) > 0);
+    assert.equal(downs.length, 0);
+  });
+
+  it('a menu press during a pan still hits the menu', async () => {
+    const { touch, zooms, downs } = makeHarness({
+      radial: (x, y) => x === 500 && y === 300,
+    });
+    await lockPan(touch);
+    touch.handlePointerDown(ptr({ pointerId: 2, clientX: 500, clientY: 300 }));
+    assert.equal(downs.length, 1);
+    assert.equal(zooms.length, 0);
+  });
+
+  it('a selection drag already underway does not become a pinch', () => {
+    const { touch, zooms, downs } = makeHarness();
+    touch.handlePointerDown(ptr({ pointerId: 1, clientX: 300, clientY: 300 }));
+    touch.handlePointerMove(ptr({
+      pointerId: 1,
+      type: 'pointermove',
+      clientX: 300 + DRAG_THRESHOLD_PX - 4,
+      clientY: 300,
+    }));
+    touch.handlePointerDown(ptr({ pointerId: 2, clientX: 400, clientY: 300 }));
+    touch.handlePointerMove(ptr({
+      pointerId: 2,
+      type: 'pointermove',
+      clientX: 400 + PINCH_DIST_DEADZONE_PX + 30,
+      clientY: 300,
+    }));
+    assert.equal(zooms.length, 0);
+    assert.ok(downs.length >= 1);
+  });
+});
+
+describe('two-finger tap', () => {
+  it('two still fingers force-move', () => {
+    const { touch, forces, downs } = makeHarness();
+    touch.handlePointerDown(ptr({ pointerId: 1, clientX: 300, clientY: 300 }));
+    touch.handlePointerDown(ptr({ pointerId: 2, clientX: 400, clientY: 300 }));
+    touch.handlePointerUp(ptr({ pointerId: 2, type: 'pointerup', clientX: 400, clientY: 300 }));
+    assert.equal(forces.length, 1);
+    assert.equal(downs.length, 0);
   });
 });

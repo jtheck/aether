@@ -10,7 +10,7 @@ import { fieldFromGarden } from './garden.js';
 import { growTreeAt } from './trees.js';
 import { SCENERY, rockFootprintRadius, rockYield } from './scenery.js';
 import { addResource, getResource } from './resources.js';
-import { overflowCredit, ownerResourceCap } from './storage.js';
+import { SILO_ATTACH_RANGE_F, overflowCredit, ownerResourceCap } from './storage.js';
 import {
   GATHER_ACT,
   GATHER_CARRY_CAP,
@@ -1140,7 +1140,7 @@ function unattachedSiloDoesNotExtendRadius() {
   plantTreeAt(field, fx.fromFloat(32), 0, 30);
   w.buildings = [
     createBuilding({ owner: 0, type: 'camp', x: 0, z: 0 }),
-    createBuilding({ owner: 0, type: 'silo', x: 40, z: 0 }),
+    createBuilding({ owner: 0, type: 'silo', x: SILO_ATTACH_RANGE_F + 4, z: 0 }),
   ];
 
   for (let t = 0; t < 80; t++) step(w, field, []);

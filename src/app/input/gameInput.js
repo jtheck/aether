@@ -61,6 +61,7 @@ import {
   placementReleaseKind,
   placementTapKind,
   touchPlacementPoint,
+  buildingDoubleTapThroughMenu,
   radialClickKind,
   radialHubFramedBuilding,
   screenPosInPoly,
@@ -295,6 +296,11 @@ export function createGameInput(opts) {
   let boxDragging = false;
   /** Pointer-down started on the build radial - never box-select this gesture. */
   let radialGesture = false;
+  /**
+   * Second press on the building the menu just covered. Pointer-down must not
+   * train the option now sitting there; pointer-up selects the building.
+   */
+  let radialBuildingRepeat = false;
   /**
    * Unit pad held down. The press trains one immediately; after a beat,
    * more trains land until the button comes up.
@@ -2478,7 +2484,16 @@ export function createGameInput(opts) {
     // Sync only - GPU picks here starve the picker and race pointerup.
     // Touch: still-hold is one-finger pan; cast is double-tap on enemy/ground.
     radialGesture = Boolean(isRadialOpen?.() && hitRadial?.(e.clientX, e.clientY));
-    if (radialGesture) armUnitQueueHold(e.clientX, e.clientY, e.pointerId);
+    radialBuildingRepeat = buildingDoubleTapThroughMenu(
+      lastTap,
+      performance.now(),
+      e.clientX,
+      e.clientY,
+      DOUBLE_MS,
+      DOUBLE_PX,
+    );
+    // The option under this press appeared on the building. Don't train it.
+    if (radialGesture && !radialBuildingRepeat) armUnitQueueHold(e.clientX, e.clientY, e.pointerId);
     else clearUnitQueueHold();
     if (!radialGesture && e.pointerType !== 'touch') void armAbilityHold(e.clientX, e.clientY);
     return true;
@@ -2563,6 +2578,7 @@ export function createGameInput(opts) {
    *   prevTap?: { t: number, x: number, y: number, kind: 'unit' | 'ground' | 'enemy' | 'building', typeId?: number, buildingTypeKey?: string } | null,
    *   epoch?: number,
    *   hubPassThrough?: boolean,
+   *   preferFramed?: boolean,
    *   selectOnly?: boolean,
    * }} [click]
    */
@@ -2574,9 +2590,16 @@ export function createGameInput(opts) {
     const world = getWorld();
     const aim = clientAim(e.clientX, e.clientY);
     // One unproject for unit + building miss - GPU path still goes through pickUnitsAt.
+    // A double-tap whose spot the menu now covers stays on that building.
     let hits;
     let bld = null;
-    if (USE_GPU_PICK) {
+    if (click.preferFramed) {
+      hits = EMPTY_HITS;
+      bld = radialHubFramedBuilding(
+        { picked: false, onHub: true },
+        selectedBuilding,
+      );
+    } else if (USE_GPU_PICK) {
       hits = await pickUnitsAt(e.clientX, e.clientY);
     } else {
       const ray = aim.ray();
@@ -2645,9 +2668,9 @@ export function createGameInput(opts) {
       return;
     }
 
-    if (USE_GPU_PICK) bld = await pickBuildingAt(e.clientX, e.clientY);
+    if (!click.preferFramed && USE_GPU_PICK) bld = await pickBuildingAt(e.clientX, e.clientY);
     if (!clickCurrent(epoch)) return;
-    if (!hasOrderableSelection()) {
+    if (!click.preferFramed && !hasOrderableSelection()) {
       const flag = pickRallyFlagAt(e.clientX, e.clientY);
       if (flag) bld = flag;
     }
@@ -2766,12 +2789,14 @@ export function createGameInput(opts) {
     const wasDragging = boxDragging;
     const holdCast = abilityHoldFired;
     const wasRadialGesture = radialGesture;
+    const wasBuildingRepeat = radialBuildingRepeat;
     const wasSelHud = selHudGesture;
     const wasCtrlGroup = ctrlGroupGesture;
     const ctrlHoldAssigned = ctrlGroupHoldFired;
     boxDragging = false;
     abilityHoldFired = false;
     radialGesture = false;
+    radialBuildingRepeat = false;
     selHudGesture = false;
     ctrlGroupGesture = null;
     ctrlGroupHoldFired = false;
@@ -2874,19 +2899,23 @@ export function createGameInput(opts) {
             onHub: hitRadialHub?.(e.clientX, e.clientY),
             onChrome: wasRadialGesture || !!hitRadial?.(e.clientX, e.clientY),
           });
-          if (kind === 'pick') {
-            lastTap = null;
-            deliverRadialPick(picked);
-            radialHandled = true;
-          } else if (kind === 'hub') {
-            // Empty hole sits on the selected building - re-select / select-all.
+          if (
+            kind === 'hub'
+            || ((kind === 'pick' || kind === 'chrome') && wasBuildingRepeat)
+          ) {
+            // Hole, or the same spot the menu just covered: re-select / select-all.
             const epoch = ++worldClickEpoch;
             await handleWorldClick(e, d, {
               tapAt,
               prevTap,
               epoch,
               hubPassThrough: true,
+              preferFramed: wasBuildingRepeat,
             });
+            radialHandled = true;
+          } else if (kind === 'pick') {
+            lastTap = null;
+            deliverRadialPick(picked);
             radialHandled = true;
           } else if (kind === 'chrome') {
             // Ring / near-option gesture - keep menu, no world click.
@@ -3217,7 +3246,7 @@ export function createGameInput(opts) {
     if (!b || (b.owner | 0) !== (localPlayerId | 0) || !isBuildingAlive(b)) return null;
     if (b.built != null && (b.built | 0) === 0) return null;
     if (b.type !== 'camp' && b.type !== 'mine' && b.type !== 'silo') return null;
-    if (b.type === 'silo' && !siloIsAttached(buildings, b, 'world')) return null;
+    if (b.type === 'silo' && !siloIsAttached(buildings, b, 'world', getWorld())) return null;
     return { x: b.x, z: b.z };
   }
 
@@ -3433,6 +3462,7 @@ export function createGameInput(opts) {
     clearUnitQueueHold();
     abilityHoldFired = false;
     radialGesture = false;
+    radialBuildingRepeat = false;
     selHudGesture = false;
     ctrlGroupGesture = null;
     ctrlGroupHoldFired = false;

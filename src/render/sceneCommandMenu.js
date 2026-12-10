@@ -34,12 +34,22 @@ import { menuGateState } from '../sim/menuGate.js';
 import { localHudSkin, resolveUnitModelUrl } from '../app/dlcCatalog.js';
 import {
   applyMenuOverlay,
+  createMenuBoardMaterial,
   createMenuPlateMaterial,
   createRadialIconMaterial,
   syncRadialIconShade,
 } from './radialIconMaterial.js';
 import { loadRadialSpriteIcon } from './radialSpriteIcon.js';
-import { layoutBlockNearPoint, menuOverlayAnchor, radialMenuViewDepth } from './radialPose.js';
+import {
+  COMMAND_PANEL_GAP,
+  COMMAND_PANEL_MARGIN_BOTTOM,
+  COMMAND_PANEL_MARGIN_TOP,
+  COMMAND_PANEL_MARGIN_X,
+  layoutBlockNearPoint,
+  menuOverlayAnchor,
+  menuTiltForBeta,
+  radialMenuViewDepth,
+} from './radialPose.js';
 import {
   hideRadialPrice,
   hideRadialPricesWithPrefix,
@@ -50,12 +60,6 @@ import { createMenuDomPlate } from './screenDomHud.js';
 import { PRISON_TALLY_WGSL } from './controlGroupHud.js';
 
 const PANEL_DEPTH = 14;
-/**
- * Lean from horizontal toward the camera. World up stays up.
- * Steeper than the old 32° so the panel is not laid back, and it never
- * follows look pitch (that faced the headset and flipped).
- */
-const MENU_TILT = 0.9;
 const ROW_H = 74;
 const CLOSE_W = 96;
 const ROW_W = 214;
@@ -67,6 +71,10 @@ const PAD_IN = 8;
 const HEADER_OVERLAP = 12;
 /** Past the screen-left edge of the block. Layout x matches the screen. */
 const HEADER_HANG = 16;
+/** Board plate sticks out past the button block by this much (CSS px). */
+const BOARD_PAD = 10;
+/** Rim of the container. The fill keeps a third of this. */
+const BOARD_ALPHA = 0.78;
 /** Queue hash marks, in the same screen pixels as the button. */
 const TALLY_PX = 58;
 const EXTRA_TALLY_PX = 46;
@@ -160,6 +168,15 @@ function columnsFor(n) {
   return 3;
 }
 
+/** How far the build menu's Close row hangs below the clamped item block. */
+function buildCloseExtra(rows) {
+  const blockH = rows * ROW_H + Math.max(0, rows - 1) * GAP;
+  const catBlock = CATEGORIES.length * ROW_H + (CATEGORIES.length - 1) * GAP;
+  const closeBottom =
+    (blockH - catBlock) * 0.5 + CATEGORIES.length * (ROW_H + GAP) + ROW_H;
+  return Math.max(0, closeBottom - blockH);
+}
+
 function headerIconKey(typeId) {
   return `header:${typeId}`;
 }
@@ -172,7 +189,7 @@ function headerHang(left, top) {
   };
 }
 
-function createPlateMesh(engine, name) {
+function createPlateMesh(engine, name, material) {
   const positions = new Float32Array([
     -0.5, 0, -0.5,
     0.5, 0, -0.5,
@@ -185,7 +202,7 @@ function createPlateMesh(engine, name) {
   mesh.pickable = false;
   if ('receiveShadows' in mesh) mesh.receiveShadows = false;
   mesh.renderOrder = 210;
-  mesh.material = createMenuPlateMaterial(PLATE.rest, [1, 1, 1], 0.9);
+  mesh.material = material ?? createMenuPlateMaterial(PLATE.rest, [1, 1, 1], 0.9);
   return mesh;
 }
 
@@ -295,7 +312,11 @@ ${PRISON_TALLY_WGSL}
  */
 function createSceneCommandMenu(engine, scene, groundYAt, screen, kind) {
   const pricePrefix = kind === 'build' ? 'build-' : 'action-';
-  const boardMesh = createPlateMesh(engine, `${kind}-menu-board`);
+  const boardMesh = createPlateMesh(
+    engine,
+    `${kind}-menu-board`,
+    createMenuBoardMaterial(PLATE.board, BOARD_ALPHA),
+  );
   boardMesh.renderOrder = 200;
   addToScene(scene, boardMesh);
   hideMesh(boardMesh);
@@ -680,9 +701,17 @@ function createSceneCommandMenu(engine, scene, groundYAt, screen, kind) {
     return { x: vw * 0.5, y: vh * 0.56 };
   }
 
-  function blockNearBuilding(blockW, blockH, vw, vh) {
+  function blockNearBuilding(blockW, blockH, vw, vh, extraBelow = 0) {
     const at = buildingScreenPoint(vw, vh);
-    return layoutBlockNearPoint(at.x, at.y, blockW, blockH, vw, vh);
+    // The corner badge hangs above and left of the block. Count that, the
+    // board pad, and a Close row that sits under a short build list, so the
+    // inset is the outermost pixel rather than the button block.
+    return layoutBlockNearPoint(at.x, at.y, blockW, blockH, vw, vh, COMMAND_PANEL_GAP, {
+      left: COMMAND_PANEL_MARGIN_X + HEADER_HANG,
+      right: COMMAND_PANEL_MARGIN_X + BOARD_PAD,
+      top: COMMAND_PANEL_MARGIN_TOP + (ICON_PX - HEADER_OVERLAP),
+      bottom: COMMAND_PANEL_MARGIN_BOTTOM + BOARD_PAD + extraBelow,
+    });
   }
 
   function cameraEye() {
@@ -712,8 +741,11 @@ function createSceneCommandMenu(engine, scene, groundYAt, screen, kind) {
     }
     thx /= hlen;
     thz /= hlen;
-    const st = Math.sin(MENU_TILT);
-    const ct = Math.cos(MENU_TILT);
+    // Tracks the view with some slack: recline at the look-down, a smaller
+    // lean the other way toward the horizon. World up stays up.
+    const tilt = menuTiltForBeta(screen._camera?.beta);
+    const st = Math.sin(tilt);
+    const ct = Math.cos(tilt);
     const normal = { x: thx * st, y: ct, z: thz * st };
     const right = { x: thz, y: 0, z: -thx };
     const up = normalize(
@@ -898,7 +930,7 @@ function createSceneCommandMenu(engine, scene, groundYAt, screen, kind) {
       const rows = Math.max(n, CATEGORIES.length);
       const blockW = CAT_W + GAP + ROW_W;
       const blockH = rows * ROW_H + Math.max(0, rows - 1) * GAP;
-      const placed = blockNearBuilding(blockW, blockH, vw, vh);
+      const placed = blockNearBuilding(blockW, blockH, vw, vh, buildCloseExtra(rows));
       const left = placed.left;
       const top = placed.top;
       const catBlock = CATEGORIES.length * ROW_H + (CATEGORIES.length - 1) * GAP;
@@ -1063,7 +1095,8 @@ function createSceneCommandMenu(engine, scene, groundYAt, screen, kind) {
         boardSpot?.sy ?? board.y + board.h * 0.5,
       );
       posePanelMesh(boardMesh, center, bw, 1, bh, face, anchor);
-      paintPlate(boardMesh, PLATE.board, 0.78);
+      paintPlate(boardMesh, PLATE.board, BOARD_ALPHA);
+      setShaderUniform(boardMesh.material, 'plateSize', [board.w, board.h]);
       centerX = center.x;
       centerY = center.y;
       centerZ = center.z;

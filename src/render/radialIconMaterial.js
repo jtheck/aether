@@ -15,6 +15,11 @@ import { RADIAL_HUD_BLEND_ALPHA } from './radialPose.js';
 
 const ICON_EMISSIVE = [0.82, 0.82, 0.82];
 
+/** Interior opacity as a share of the rim. One third leaves the fill two-thirds more see-through. */
+export const MENU_BOARD_FILL_SHARE = 1 / 3;
+/** Rim thickness in the same layout pixels as the buttons. */
+export const MENU_BOARD_BORDER_PX = 2;
+
 function originFixUniform() {
   return { name: 'originFix', type: 'vec3<f32>', defaultValue: [0, 0, 0] };
 }
@@ -220,6 +225,80 @@ export function createMenuPlateMaterial(diffuse, emissive, alpha) {
   mat._menuPlate = true;
   mat.diffuseColor = diff;
   mat.emissiveColor = em;
+  mat.specularColor = [0, 0, 0];
+  mat.alpha = alpha;
+  return markMenuOverlay(mat);
+}
+
+/**
+ * Menu container. Same shade writes as a plate. `alpha` is the rim; the
+ * interior keeps {@link MENU_BOARD_FILL_SHARE} of it. `plateSize` is the
+ * container in layout pixels so the rim stays a constant stroke.
+ * @param {number[]} diffuse
+ * @param {number} alpha
+ * @param {number} [fillShare]
+ */
+export function createMenuBoardMaterial(diffuse, alpha, fillShare = MENU_BOARD_FILL_SHARE) {
+  const diff = [diffuse[0], diffuse[1], diffuse[2]];
+  const mat = createShaderMaterial({
+    name: 'menu-board',
+    attributes: ['position', 'normal'],
+    uniforms: [
+      'world',
+      'viewProjection',
+      { name: 'plateDiffuse', type: 'vec3<f32>', defaultValue: diff },
+      { name: 'plateEmissive', type: 'vec3<f32>', defaultValue: [1, 1, 1] },
+      { name: 'plateAlpha', type: 'f32', defaultValue: alpha },
+      { name: 'plateFillShare', type: 'f32', defaultValue: fillShare },
+      { name: 'plateSize', type: 'vec2<f32>', defaultValue: [1, 1] },
+      { name: 'plateBorderPx', type: 'f32', defaultValue: MENU_BOARD_BORDER_PX },
+      originFixUniform(),
+    ],
+    needAlphaBlending: true,
+    backFaceCulling: true,
+    depthWrite: false,
+    depthCompare: 'always',
+    vertexSource: `struct VertexOutput {
+  @builtin(position) position: vec4<f32>,
+  @location(0) local: vec2<f32>,
+};
+@vertex fn mainVertex(input: VertexInput) -> VertexOutput {
+  var out: VertexOutput;
+  let wp0 = shaderSystem.world * vec4<f32>(input.position, 1.0);
+  let wp = vec4<f32>(wp0.xyz + shaderUniforms.originFix, 1.0);
+  out.position = shaderSystem.viewProjection * wp;
+  out.local = input.position.xz;
+  return out;
+}`,
+    fragmentSource: `struct VertexOutput {
+  @builtin(position) position: vec4<f32>,
+  @location(0) local: vec2<f32>,
+};
+@fragment fn mainFragment(input: VertexOutput) -> @location(0) vec4<f32> {
+  let rimAlpha = shaderUniforms.plateAlpha;
+  if (rimAlpha <= 0.001) { discard; }
+  let size = max(shaderUniforms.plateSize, vec2<f32>(1.0));
+  let fromEdge = min(
+    (0.5 - abs(input.local.x)) * size.x,
+    (0.5 - abs(input.local.y)) * size.y,
+  );
+  let rim = 1.0 - smoothstep(
+    shaderUniforms.plateBorderPx - 0.75,
+    shaderUniforms.plateBorderPx + 0.35,
+    fromEdge,
+  );
+  let alpha = mix(rimAlpha * shaderUniforms.plateFillShare, rimAlpha, rim);
+  let rgb = clamp(
+    shaderUniforms.plateEmissive * shaderUniforms.plateDiffuse,
+    vec3<f32>(0.0),
+    vec3<f32>(1.0),
+  );
+  return vec4<f32>(rgb, alpha);
+}`,
+  });
+  mat._menuPlate = true;
+  mat.diffuseColor = diff;
+  mat.emissiveColor = [1, 1, 1];
   mat.specularColor = [0, 0, 0];
   mat.alpha = alpha;
   return markMenuOverlay(mat);

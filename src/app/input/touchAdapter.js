@@ -8,20 +8,21 @@
 //     strength in the rim, then a 2× fade so it does not carry into the field.
 //     A mostly-inward drag falls through to play. Mouse LMB on the rim uses
 //     this same path; field LMB stays on gameInput.
-//   - Center finger: brief still hold → pan; early drag → synth LMB (box);
-//     still lift (even after the pan-hold timer) → tap. Each center contact
-//     runs its own pan-hold / pan / action stream so one hand can pan while
-//     the other selects / a-moves.
-//   - Camera chord: two *uncommitted* center fingers within CHORD_MAX_STAGGER_MS
-//     → pinch/rotate/pan. A finger already panning/soloing/edge never joins,
-//     except with build UI up: a second center finger may pull the solo into a
+//   - Center finger: still hold → pan; a drag that gets going before that lock
+//     → synth LMB (box). Travel during the hold postpones the lock so a
+//     selection drag is not stolen. Still lift (even after the timer) → tap.
+//   - Camera chord: two uncommitted center fingers pinch/zoom/rotate. A second
+//     finger on a live pan does not select; it keeps the pan until that finger
+//     moves, then the pair pinches. A finger already boxing does not join.
+//     Lifting the extra finger before it moves leaves the pan alone.
+//     With build UI up, a second center finger may pull a placing solo into a
 //     chord so a 2-finger tap can cancel placement / building selection.
 //     While placing, a 1-finger drag or the first tap sits the ghost above
 //     the finger. A later tap places it. A second finger still cancels.
 //   - Stationary 2-finger tap → back out of placement / building selection;
 //     otherwise force-move.
-//   - Parallel orders while camera-chording:
-//       • 1 extra finger tap → a-move / select (same as with 1-finger pan)
+//   - Parallel orders while a camera chord is already live:
+//       • 1 extra finger tap → a-move / select
 //       • 1 extra finger drag → box-select
 //       • 2 extra fingers (simultaneous, stationary) → same as 2-finger tap
 //         (second pair; does not steal the camera chord)
@@ -136,7 +137,7 @@ function mountEdgeZoneGuides(canvas) {
   };
 }
 
-/** Second center finger must land within this long of the first to chord into pinch (v1: twoFingerChordMaxStaggerMs). */
+/** Extra pair, while a camera chord is already live, must land together (v1: twoFingerChordMaxStaggerMs). */
 const CHORD_MAX_STAGGER_MS = 90;
 /** Fraction of radius zoomed per px of pinch span change. */
 const PINCH_ZOOM_SENS = 0.0012;
@@ -152,6 +153,13 @@ export const PINCH_ANGLE_DEADZONE_RAD = 0.008;
 const PINCH_ANGLE_FRAME_ENGAGE_RAD = 0.0035;
 /** 2-finger pan engage distance - keep low so chord pan feels as immediate as 1-finger hold-pan. */
 export const PINCH_PAN_DEADZONE_PX = 8;
+/**
+ * A finger added during a one-finger pan must travel this far before the pair
+ * becomes a pinch. Until then the first finger keeps panning and the new one
+ * does not select.
+ */
+const JOIN_PAN_PX = 8;
+const JOIN_PAN_SQ = JOIN_PAN_PX * JOIN_PAN_PX;
 /** 1 rad of twist ≈ this many px of "emphasis" when ranking pan/zoom/rotate. */
 const PINCH_ROT_EMPHASIS_PX = 380;
 /** EMA blend for per-frame emphasis scores (higher = snappier handoff). */
@@ -178,13 +186,19 @@ const TWO_FINGER_TAP_MAX_ANGLE_RAD = 0.12;
 const ANOMALY_CENTROID_PX = 140;
 const ANOMALY_DIST_PX = 80;
 
-/** v1 centerPanHoldMs - still this long → commit one-finger pan. */
-export const CENTER_PAN_HOLD_MS = 95;
-/** Rim hold waits longer so a zoom/rotate swipe can start. */
-export const EDGE_PAN_HOLD_MS = 180;
+/**
+ * Still this long → commit one-finger pan. Longer than v1's 95ms so a
+ * selection drag can start moving before the finger is locked as a panner.
+ */
+export const CENTER_PAN_HOLD_MS = 240;
+/** Rim hold stays past the center grace so a late zoom/rotate swipe still wins. */
+export const EDGE_PAN_HOLD_MS = CENTER_PAN_HOLD_MS + 100;
 /** v1 centerPanHoldMaxMovePx - move farther before hold fires → cancel pan arm. */
 const CENTER_PAN_HOLD_MAX_MOVE_PX = 10;
 const CENTER_PAN_HOLD_MAX_MOVE_SQ = CENTER_PAN_HOLD_MAX_MOVE_PX * CENTER_PAN_HOLD_MAX_MOVE_PX;
+/** Travel inside one hold window that means a selection drag is already underway. */
+const PAN_DRAG_INTENT_PX = 4;
+const PAN_DRAG_INTENT_SQ = PAN_DRAG_INTENT_PX * PAN_DRAG_INTENT_PX;
 /**
  * Pan-role lift within this of pointer-down is still a tap. Real fingers and
  * the device simulator often stay down longer than CENTER_PAN_HOLD_MS with
@@ -210,14 +224,19 @@ export function createTouchAdapter({ canvas, camera, game }) {
    *   pan      - center camera pan
    *   solo     - synth LMB into gameInput
    *   pinch    - member of active two-finger camera chord
+   *   join     - second finger on a live pan, waiting to pinch
    *   tapChord - member of a parallel 2-finger force-move tap (while camera chords)
    *
    * @typedef {{
    *   x: number, y: number, startX: number, startY: number, startTime: number,
-   *   lastX: number, lastY: number,
+   *   lastX: number, lastY: number, panArmX?: number, panArmY?: number,
    *   isEdge: boolean, startedInEdge: boolean,
    *   edgeAxis: 'left'|'right'|'top'|'bottom'|null,
-   *   role: 'edge' | 'pending' | 'pan' | 'solo' | 'pinch' | 'tapChord',
+   *   role: 'edge' | 'pending' | 'pan' | 'solo' | 'pinch' | 'tapChord' | 'join',
+   *   joinPanId?: number,
+   *   joinDist?: number, joinAngle?: number,
+   *   joinPanX?: number, joinPanY?: number,
+   *   joinCentroid?: { x: number, y: number },
    *   suppressTap?: boolean,
    * }} TouchState
    * @type {Map<number, TouchState>}
@@ -324,9 +343,30 @@ export function createTouchAdapter({ canvas, camera, game }) {
     panHoldTimers.clear();
   }
 
-  /** Uncommitted center finger that can still merge into a pinch chord. */
-  function chordEligible(t) {
-    return t && !t.isEdge && !t.startedInEdge && t.role === 'pending';
+  /**
+   * Center finger that can merge into pinch/zoom/rotate.
+   * A live pan may be joined by a finger that landed in the rim.
+   */
+  function fingerCanChord(t, allowEdgeStart = false) {
+    if (!t || t.isEdge) return false;
+    if (t.role !== 'pending' && t.role !== 'pan') return false;
+    if (t.startedInEdge && !allowEdgeStart) return false;
+    // A drag already on its way to a selection box is not a camera chord.
+    if (t.role === 'pending') {
+      const mdx = t.x - t.startX;
+      const mdy = t.y - t.startY;
+      if (mdx * mdx + mdy * mdy > CENTER_PAN_HOLD_MAX_MOVE_SQ) return false;
+    }
+    return true;
+  }
+
+  function fingerClaimsButton(clientX, clientY) {
+    return !!(
+      game.isPlacing?.()
+      || game.hitControlGroupHud?.(clientX, clientY)
+      || game.hitSelectionHud?.(clientX, clientY)
+      || game.hitRadial?.(clientX, clientY)
+    );
   }
 
   function beginSolo(id, t, clientX = t.startX, clientY = t.startY) {
@@ -372,6 +412,11 @@ export function createTouchAdapter({ canvas, camera, game }) {
   function startPanHoldTimer(id, delayMs = CENTER_PAN_HOLD_MS) {
     clearPanHoldTimerFor(id);
     const delay = Math.max(1, delayMs);
+    const armed = touches.get(id);
+    if (armed) {
+      armed.panArmX = armed.x;
+      armed.panArmY = armed.y;
+    }
     const timeoutId = setTimeout(() => {
       panHoldTimers.delete(id);
       const t = touches.get(id);
@@ -382,6 +427,13 @@ export function createTouchAdapter({ canvas, camera, game }) {
       if (movedSq > CENTER_PAN_HOLD_MAX_MOVE_SQ) return;
       // Wind-up along the rim is a camera grab, not a pan hold.
       if (t.startedInEdge && movedSq >= 16 && edgeDragIsCamera(t.edgeAxis, mdx, mdy)) return;
+      const adx = t.x - (t.panArmX ?? t.startX);
+      const ady = t.y - (t.panArmY ?? t.startY);
+      // Still traveling — keep the selection-box window open.
+      if (adx * adx + ady * ady > PAN_DRAG_INTENT_SQ) {
+        startPanHoldTimer(id, delay);
+        return;
+      }
       t.role = 'pan';
       t.startedInEdge = false;
       t.edgeAxis = null;
@@ -400,12 +452,7 @@ export function createTouchAdapter({ canvas, camera, game }) {
   }
 
   function armCenterFinger(id, t) {
-    if (
-      game.isPlacing?.()
-      || game.hitControlGroupHud?.(t.startX, t.startY)
-      || game.hitSelectionHud?.(t.startX, t.startY)
-      || game.hitRadial?.(t.startX, t.startY)
-    ) {
+    if (fingerClaimsButton(t.startX, t.startY)) {
       // A menu pad is a button. Hold stays down so a unit can keep queuing
       // instead of the finger turning into a camera pan.
       beginSolo(id, t);
@@ -419,6 +466,15 @@ export function createTouchAdapter({ canvas, camera, game }) {
   function armSurvivor(id, t) {
     reanchorTouch(t);
     armCenterFinger(id, t);
+  }
+
+  /** Pinch ended on top of a one-finger pan — keep panning, don't fall back into a box. */
+  function resumeLivePan(t) {
+    t.role = 'pan';
+    t.suppressTap = true;
+    t.startedInEdge = false;
+    t.edgeAxis = null;
+    reanchorTouch(t);
   }
 
   function applyCenterPan(t) {
@@ -585,6 +641,12 @@ export function createTouchAdapter({ canvas, camera, game }) {
     return Math.atan2(b.y - a.y, b.x - a.x);
   }
 
+  function clearEdgeCandidate(t) {
+    t.isEdge = false;
+    t.startedInEdge = false;
+    t.edgeAxis = null;
+  }
+
   function beginPinch(idA, idB) {
     const a = touches.get(idA);
     const b = touches.get(idB);
@@ -592,6 +654,9 @@ export function createTouchAdapter({ canvas, camera, game }) {
     clearPanHoldTimerFor(idA);
     clearPanHoldTimerFor(idB);
     if (soloId === idA || soloId === idB) cancelSolo();
+    const upgradedFromPan = a.role === 'pan' || b.role === 'pan';
+    clearEdgeCandidate(a);
+    clearEdgeCandidate(b);
     a.role = 'pinch';
     b.role = 'pinch';
     pinchIds = [idA, idB];
@@ -612,6 +677,7 @@ export function createTouchAdapter({ canvas, camera, game }) {
       engagedZoom: false,
       engagedRotate: false,
       engagedPan: false,
+      upgradedFromPan,
     };
   }
 
@@ -619,12 +685,13 @@ export function createTouchAdapter({ canvas, camera, game }) {
     if (!pinchIds || !pinchBaseline) {
       pinchIds = null;
       pinchBaseline = null;
-      return false;
+      return { wasTap: false, keepPanning: false };
     }
     const [idA, idB] = pinchIds;
     const a = touches.get(idA);
     const b = touches.get(idB);
     const b0 = pinchBaseline;
+    const keepPanning = !!b0.upgradedFromPan;
     pinchIds = null;
     pinchBaseline = null;
     // Never treat a post-chord lift as a 1-finger tap (a-move / select).
@@ -650,13 +717,15 @@ export function createTouchAdapter({ canvas, camera, game }) {
         centroidDrift < TWO_FINGER_TAP_MAX_CENTROID_PX &&
         spanDelta < TWO_FINGER_TAP_MAX_SPAN_DELTA_PX &&
         b0.angleAccum < TWO_FINGER_TAP_MAX_ANGLE_RAD;
-      if (wasTap) {
+      // A finger added onto a live pan is camera-only. A still lift must not
+      // force-move; the finger that stays down keeps panning.
+      if (wasTap && !keepPanning) {
         const c = centroidOf(a, b);
         // Stationary 2-finger tap - back out of build UI, else force-move.
         emitTwoFingerTap(c.x, c.y);
       }
     }
-    return wasTap;
+    return { wasTap, keepPanning };
   }
 
   /**
@@ -812,16 +881,87 @@ export function createTouchAdapter({ canvas, camera, game }) {
     camera.rotateBy(tangential * EDGE_ROTATE_SENS * gain);
   }
 
-  /** Find another pending center finger that can chord with `id` (simultaneous, uncommitted). */
+  /** Second finger on a live pan. Camera stays a one-finger pan until it moves. */
+  function armJoin(panId, id, t) {
+    const pan = touches.get(panId);
+    if (!pan) return;
+    clearPanHoldTimerFor(id);
+    clearEdgeCandidate(t);
+    t.role = 'join';
+    t.joinPanId = panId;
+    t.suppressTap = true;
+    t.joinPanX = pan.x;
+    t.joinPanY = pan.y;
+    t.joinDist = distOf(pan, t);
+    t.joinAngle = angleOf(pan, t);
+    t.joinCentroid = centroidOf(pan, t);
+  }
+
+  function releaseJoinersOf(panId) {
+    for (const [jid, o] of touches) {
+      if (o.role !== 'join' || o.joinPanId !== panId) continue;
+      o.joinPanId = null;
+      o.suppressTap = true;
+      reanchorTouch(o);
+      o.role = 'pending';
+      startPanHoldTimer(jid);
+    }
+  }
+
+  function releaseOtherJoiners(keepId) {
+    for (const [jid, o] of touches) {
+      if (jid === keepId || o.role !== 'join') continue;
+      o.joinPanId = null;
+      o.suppressTap = false;
+      o.role = 'pending';
+      armCenterFinger(jid, o);
+    }
+  }
+
+  function promoteJoin(id, t) {
+    const pan = t.joinPanId != null ? touches.get(t.joinPanId) : null;
+    if (pinchIds != null || !pan || pan.role !== 'pan') {
+      t.joinPanId = null;
+      t.suppressTap = false;
+      t.role = 'pending';
+      armCenterFinger(id, t);
+      updatePendingMove(id, t);
+      return;
+    }
+    const panDrift = Math.hypot(pan.x - (t.joinPanX ?? pan.x), pan.y - (t.joinPanY ?? pan.y));
+    const landing = {
+      dist: t.joinDist,
+      angle: t.joinAngle,
+      centroid: t.joinCentroid,
+    };
+    beginPinch(t.joinPanId, id);
+    // Pan finger stayed put, so the spread/twist already traveled counts.
+    // last* stays at the current sample so this frame does not also step it.
+    if (panDrift <= PAN_DRAG_INTENT_PX && pinchBaseline && landing.centroid) {
+      pinchBaseline.dist = landing.dist ?? pinchBaseline.dist;
+      pinchBaseline.angle = landing.angle ?? pinchBaseline.angle;
+      pinchBaseline.startCentroid = landing.centroid;
+    }
+    releaseOtherJoiners(id);
+    updatePinch();
+  }
+
+  /**
+   * Another center finger to pinch with. A live pan joins at any time so a
+   * second finger can zoom or rotate. An in-progress box (solo) does not.
+   */
   function findChordPartner(id, t) {
     if (pinchIds != null) return null;
+    let pendingPartner = null;
     for (const [otherId, other] of touches) {
       if (otherId === id) continue;
-      if (!chordEligible(other) || !chordEligible(t)) continue;
-      if (Math.abs(t.startTime - other.startTime) > CHORD_MAX_STAGGER_MS) continue;
-      return otherId;
+      if (!fingerCanChord(other)) continue;
+      const livePan = other.role === 'pan';
+      if (!fingerCanChord(t, livePan)) continue;
+      if (livePan) return otherId;
+      pendingPartner = otherId;
     }
-    return null;
+    return pendingPartner;
   }
 
   /**
@@ -866,17 +1006,29 @@ export function createTouchAdapter({ canvas, camera, game }) {
     };
     touches.set(id, t);
 
-    // Candidate only - still lift is a tap, still hold is pan. No pinch from the rim.
+    // Buttons and placement stay play clicks. Anything else may join a pan
+    // into pinch/zoom/rotate, even if this finger landed in the rim.
+    if (!fingerClaimsButton(e.clientX, e.clientY)) {
+      const partnerId = findChordPartner(id, t);
+      if (partnerId != null) {
+        const partner = touches.get(partnerId);
+        if (partner?.role === 'pan') armJoin(partnerId, id, t);
+        else beginPinch(partnerId, id);
+        return true;
+      }
+    }
+
+    // Candidate only - still lift is a tap, still hold is pan.
     if (t.startedInEdge) {
       startPanHoldTimer(id, EDGE_PAN_HOLD_MS);
       return true;
     }
 
-    // First free pair → camera chord. While placing, a solo finger can still join.
+    // While placing, a solo finger can still join so a 2-finger tap cancels.
     // Second free pair while camera chords → force-move / back-out tap.
-    const partnerId = findChordPartner(id, t) ?? findPlaceChordPartner(id, t);
-    if (partnerId != null) {
-      beginPinch(partnerId, id);
+    const placePartnerId = findPlaceChordPartner(id, t);
+    if (placePartnerId != null) {
+      beginPinch(placePartnerId, id);
       return true;
     }
     const tapPartnerId = findTapChordPartner(id, t);
@@ -885,7 +1037,7 @@ export function createTouchAdapter({ canvas, camera, game }) {
       return true;
     }
 
-    // Single extra finger: a-move / select / box (works alongside 1-finger pan or camera chord).
+    // No camera partner: tap / box, or a third finger beside a live chord.
     armCenterFinger(id, t);
     return true;
   }
@@ -913,6 +1065,12 @@ export function createTouchAdapter({ canvas, camera, game }) {
       case 'pinch':
         if (isCameraChordId(id)) updatePinch();
         return;
+      case 'join': {
+        const jdx = t.x - t.startX;
+        const jdy = t.y - t.startY;
+        if (jdx * jdx + jdy * jdy >= JOIN_PAN_SQ) promoteJoin(id, t);
+        return;
+      }
       case 'tapChord':
         if (isTapChordId(id)) updateTapChord(id);
         return;
@@ -938,15 +1096,21 @@ export function createTouchAdapter({ canvas, camera, game }) {
 
     const cancelled = upType === 'pointercancel';
     clearPanHoldTimerFor(id);
+    if (t.role === 'pan') releaseJoinersOf(id);
+
+    if (t.role === 'join') {
+      touches.delete(id);
+      return;
+    }
 
     if (t.role === 'pinch' && isCameraChordId(id)) {
       const otherId = pinchIds[0] === id ? pinchIds[1] : pinchIds[0];
-      endPinch();
+      const ended = endPinch();
       touches.delete(id);
       const other = touches.get(otherId);
       if (!cancelled && other && !other.isEdge && other.role === 'pending') {
-        // Keep camera control if they stay down; lift will not a-move (suppressTap).
-        armSurvivor(otherId, other);
+        if (ended.keepPanning) resumeLivePan(other);
+        else armSurvivor(otherId, other);
       }
       return;
     }

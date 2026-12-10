@@ -93,7 +93,7 @@ const UPGRADE_NOTE = {
   patronage: 'Researched at the Tavern.',
   armor: 'Researched at the Workshop.',
   artillery: 'Researched at the Lab. Unlocks the War Balloon and the Tank.',
-  drayage: 'Adds another rally point. Researched at the Barracks.',
+  drayage: 'Adds another rally point and one tile of silo link range. Researched at the Barracks.',
   prospecting: 'Researched at the Moon Well.',
   scribes: 'You can hold more before income is taxed. Researched at the Workshop.',
   stewardship: 'Researched at the Moon Well.',

@@ -12,6 +12,7 @@ import {
   TOUCH_PLACE_LIFT_PX,
   placementTapKind,
   radialBuildingPickAction,
+  buildingDoubleTapThroughMenu,
   radialClickKind,
   radialHubFramedBuilding,
   lassoPrefersLoop,
@@ -94,6 +95,17 @@ describe('building multi / box select helpers', () => {
     assert.equal(lassoPrefersLoop(loop), true);
     assert.equal(lassoStaysLoop(false, rubber), false);
     assert.equal(lassoStaysLoop(true, rubber), true);
+  });
+
+  it('a same-spot second tap still belongs to the building under the menu', () => {
+    const prev = { kind: 'building', t: 1000, x: 40, y: 50, buildingTypeKey: 'camp' };
+    assert.equal(buildingDoubleTapThroughMenu(prev, 1200, 48, 54, 350, 14), true);
+    assert.equal(buildingDoubleTapThroughMenu(prev, 1400, 40, 50, 350, 14), false);
+    assert.equal(buildingDoubleTapThroughMenu(prev, 1100, 80, 50, 350, 14), false);
+    assert.equal(
+      buildingDoubleTapThroughMenu({ kind: 'unit', t: 1000, x: 40, y: 50 }, 1100, 40, 50, 350, 14),
+      false,
+    );
   });
 
   it('hub click-through beats radial chrome so the building stays pickable', () => {

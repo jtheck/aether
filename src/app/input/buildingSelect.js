@@ -265,6 +265,24 @@ export function radialHubFramedBuilding(h, framed) {
 }
 
 /**
+ * Second tap on the spot that just selected a building. The menu opened on
+ * that spot, so the tap still belongs to the building.
+ * @param {{ kind?: string, t?: number, x?: number, y?: number } | null | undefined} prev
+ * @param {number} t
+ * @param {number} x
+ * @param {number} y
+ * @param {number} doubleMs
+ * @param {number} doublePx
+ */
+export function buildingDoubleTapThroughMenu(prev, t, x, y, doubleMs, doublePx) {
+  if (!prev || prev.kind !== 'building') return false;
+  if (!(t - prev.t <= doubleMs)) return false;
+  const dx = x - prev.x;
+  const dy = y - prev.y;
+  return dx * dx + dy * dy <= doublePx * doublePx;
+}
+
+/**
  * LMB on a foreign unit/building: inspect (collar + HP) when idle;
  * keep attack / a-move when the player already has orderable troops.
  * When order gestures are off (`canIssueOrders` false) the click inspects

@@ -14,14 +14,18 @@ import {
   CAMERA_CLOSE_FOV_HOLD,
   CAMERA_CLOSE_FOV_SPAN,
   CAMERA_FOV_LEAD,
-  FOV_MAX_ACCEL,
-  FOV_MAX_SPEED,
   FOLLOW_ZIP_RATE,
+  FOLLOW_NEAR_RATE,
+  FOLLOW_ZIP_DIST,
+  CAMERA_DETENT_LIFT,
+  FOLLOW_DETENT_IDLE_MS,
   RMB_PAN_DRAG_THRESHOLD_PX,
   RMB_PAN_MIN_HOLD_MS,
   ZOOM_TEND_HOME,
   ZOOM_TEND_NEAR,
   cameraPlayRadius,
+  cameraDetentRadius,
+  followChaseRate,
   chaseToward,
   STORY_EASE_MS,
   createCameraController,
@@ -308,8 +312,85 @@ describe('lookAtXZ', () => {
     assert.equal(ctrl.isFollowing(), true);
     for (let i = 0; i < 8; i++) ctrl.tick(16);
     assert.equal(cam.radius, cam.lowerRadiusLimit);
-    assert.ok(Math.abs(cam.target.x - 10) < 2);
-    assert.ok(Math.abs(cam.target.z - 12) < 2);
+    assert.ok(cam.target.x > 5 && cam.target.x < 10);
+    assert.ok(cam.target.z > 6 && cam.target.z < 12);
+  });
+
+  it('takes a short collision kick more softly than the far zip', () => {
+    const cam = fakeCamera();
+    const ctrl = createCameraController(cam, {}, { worldHalfF: 200 });
+    ctrl.followXZ(0, 0);
+    for (let i = 0; i < 20; i++) ctrl.tick(16);
+    ctrl.followXZ(1.6, 0);
+    ctrl.tick(16);
+    const zip = chaseToward(0, 0, 1.6, 0, 0.016, FOLLOW_ZIP_RATE);
+    const near = chaseToward(0, 0, 1.6, 0, 0.016, FOLLOW_NEAR_RATE);
+    assert.ok(cam.target.x > 0);
+    assert.ok(cam.target.x < zip.x);
+    assert.ok(Math.abs(cam.target.x - near.x) < 0.02);
+  });
+
+  it('still closes a far follow', () => {
+    const cam = fakeCamera();
+    const ctrl = createCameraController(cam, {}, { worldHalfF: 200 });
+    ctrl.followXZ(80, -40);
+    for (let i = 0; i < 50; i++) ctrl.tick(16);
+    assert.ok(Math.hypot(80 - cam.target.x, -40 - cam.target.z) < 1.5);
+    assert.equal(followChaseRate(FOLLOW_ZIP_DIST + 4), FOLLOW_ZIP_RATE);
+    assert.ok(followChaseRate(0) < FOLLOW_ZIP_RATE);
+  });
+});
+
+describe('follow distance detent', () => {
+  it('sits a little past closest zoom, inside the look-down trough', () => {
+    const lo = 50;
+    const hi = 430;
+    const detent = cameraDetentRadius(lo, hi);
+    assert.equal(detent, lo + CAMERA_DETENT_LIFT);
+    assert.ok(detent < cameraPlayRadius(lo, hi));
+    assert.equal(cameraDetentRadius(50, 60), 60);
+  });
+
+  it('eases a close follow out to the detent and holds there', () => {
+    const cam = fakeCamera();
+    const ctrl = createCameraController(cam, {}, { worldHalfF: 200 });
+    const detent = cameraDetentRadius(cam.lowerRadiusLimit, cam.upperRadiusLimit);
+    ctrl.setPose({ radius: cam.lowerRadiusLimit });
+    ctrl.followXZ(4, -2);
+    const quietTicks = Math.ceil(FOLLOW_DETENT_IDLE_MS / 16) - 2;
+    for (let i = 0; i < quietTicks; i++) ctrl.tick(16);
+    assert.equal(cam.radius, cam.lowerRadiusLimit);
+    for (let i = 0; i < 700; i++) ctrl.tick(16);
+    assert.ok(Math.abs(cam.radius - detent) < 0.2, `radius ${cam.radius} detent ${detent}`);
+    const held = cam.radius;
+    for (let i = 0; i < 40; i++) ctrl.tick(16);
+    assert.equal(cam.radius, held);
+  });
+
+  it('does not pull in when follow is already past the detent', () => {
+    const cam = fakeCamera();
+    const ctrl = createCameraController(cam, {}, { worldHalfF: 200 });
+    const detent = cameraDetentRadius(cam.lowerRadiusLimit, cam.upperRadiusLimit);
+    ctrl.setPose({ radius: detent + 36 });
+    ctrl.followXZ(4, -2);
+    for (let i = 0; i < 90; i++) ctrl.tick(16);
+    assert.ok(Math.abs(cam.radius - (detent + 36)) < 0.05);
+  });
+
+  it('leaves an in-progress zoom alone', () => {
+    const cam = fakeCamera();
+    const ctrl = createCameraController(cam, {}, { worldHalfF: 200 });
+    const detent = cameraDetentRadius(cam.lowerRadiusLimit, cam.upperRadiusLimit);
+    ctrl.setPose({ radius: detent });
+    ctrl.followXZ(0, 0);
+    for (let i = 0; i < 30; i++) ctrl.tick(16);
+    const start = cam.radius;
+    for (let i = 0; i < 12; i++) {
+      ctrl.zoomBy(-1.5);
+      ctrl.tick(16);
+    }
+    assert.ok(cam.radius < start - 8);
+    assert.ok(cam.radius < detent - 4);
   });
 });
 
@@ -545,7 +626,10 @@ describe('zoom tend to play gaze', () => {
     ctrl.tick(16);
     assert.equal(cam.radius, cam.lowerRadiusLimit);
     assert.ok(cam.beta < 1.12, `beta ${cam.beta} snapped to the floor pitch`);
-    for (let i = 0; i < 80; i++) ctrl.tick(16);
+    assert.ok(cam.beta > 0.9, `beta ${cam.beta} did not start toward the floor gaze`);
+    for (let i = 0; i < 6; i++) ctrl.tick(16);
+    assert.ok(cam.beta > 1.15, `beta ${cam.beta} still catching up after the floor hit`);
+    for (let i = 0; i < 74; i++) ctrl.tick(16);
     assert.equal(cam.radius, cam.lowerRadiusLimit);
     assert.ok(cam.beta > 1.15);
   });
@@ -807,12 +891,11 @@ describe('close-in FOV', () => {
     assert.equal(cam.radius, cam.lowerRadiusLimit);
     assert.ok(Math.abs(cam.fov - startFov) < 1e-6);
     ctrl.tick(16);
-    assert.ok(cam.fov > startFov);
-    const first = cam.fov - startFov;
-    assert.ok(first <= FOV_MAX_ACCEL * 0.016 * 0.016 + 1e-6);
-    assert.ok(first < FOV_MAX_SPEED * 0.016 * 0.5);
-    assert.ok(cam.fov < CAMERA_CLOSE_FOV - 0.08);
-    for (let i = 0; i < 120; i++) ctrl.tick(16);
+    assert.ok(cam.fov > startFov + 0.08, `fov ${cam.fov} did not start toward the close lens`);
+    assert.ok(cam.fov < CAMERA_CLOSE_FOV - 0.08, `fov ${cam.fov} opened the whole lens in one frame`);
+    for (let i = 0; i < 6; i++) ctrl.tick(16);
+    assert.ok(Math.abs(cam.fov - CAMERA_CLOSE_FOV) < 0.02, `fov ${cam.fov} still catching up after the floor hit`);
+    for (let i = 0; i < 12; i++) ctrl.tick(16);
     assert.ok(Math.abs(cam.fov - CAMERA_CLOSE_FOV) < 1e-3);
   });
 

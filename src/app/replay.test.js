@@ -132,18 +132,42 @@ describe('buildReplayFile', () => {
     assert.deepEqual(source[0].commands[0].entities, [4]);
   });
 
-  it('keeps a workshop garden blob on the replay file', () => {
+  it('keeps the dealt garden when playback cannot refetch that board', () => {
     const garden = { v: 4, n: 'Grove', w: 8, h: 8 };
-    const file = buildReplayFile({
+    const workshop = buildReplayFile({
       confirmedTick: 10,
-      replayConfig: { mode: 'adventure', gardenUrl: 'workshop:99/map.garden' },
+      replayConfig: { mode: 'onevsone', gardenUrl: 'workshop:99/map.garden' },
       replayGarden: garden,
       exportReplayLedger() { return []; },
     });
-    assert.deepEqual(file.garden, garden);
-    const official = buildReplayFile({
+    assert.deepEqual(workshop.garden, garden);
+    const session = buildReplayFile({
+      confirmedTick: 10,
+      replayConfig: { mode: 'onevsone', gardenUrl: 'session' },
+      replayGarden: garden,
+      exportReplayLedger() { return []; },
+    });
+    assert.deepEqual(session.garden, garden);
+    const pack = buildReplayFile({
+      confirmedTick: 10,
+      replayConfig: { mode: 'teams', gardenUrl: 'pack:opening.garden' },
+      replayGarden: garden,
+      exportReplayLedger() { return []; },
+    });
+    assert.deepEqual(pack.garden, garden);
+    // Adventure rewrites the file before the match. The chapter URL is not that board.
+    const adventure = buildReplayFile({
       confirmedTick: 10,
       replayConfig: { mode: 'adventure', gardenUrl: '/maps/chapter1.garden' },
+      replayGarden: garden,
+      exportReplayLedger() { return []; },
+    });
+    assert.deepEqual(adventure.garden, garden);
+    const parsed = parseReplayFile(JSON.stringify(session));
+    assert.deepEqual(parsed.garden, garden);
+    const official = buildReplayFile({
+      confirmedTick: 10,
+      replayConfig: { mode: 'onevsone', gardenUrl: '/maps/skirmish/ford.garden' },
       replayGarden: garden,
       exportReplayLedger() { return []; },
     });

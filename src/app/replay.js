@@ -2,7 +2,6 @@
 // catch-up; this tape is the unpruned input log so we can save the match.
 
 import { packReplayCams } from './replayCam.js';
-import { isWorkshopRef } from './workshop.js';
 import { SIM_GENERATION, SIM_RULES_ID, hasCurrentSimRules } from '../sim/generation.js';
 
 export { SIM_GENERATION, SIM_RULES_ID } from '../sim/generation.js';
@@ -191,8 +190,23 @@ export function buildReplayFile(session, extra = {}) {
   const cams = packReplayCams(extra.cams ?? session?.replayCams);
   if (cams.length) file.cams = cams;
   const garden = extra.garden ?? session?.replayGarden ?? null;
-  if (garden && isWorkshopRef(config?.gardenUrl)) file.garden = garden;
+  // Official /maps and http gardens are loaded again on playback. Anything else
+  // (workshop, session, pack) and every adventure garden is the board that
+  // was actually dealt - reloading the chapter file is a different world.
+  if (garden && !replayCanReloadGarden(config)) file.garden = garden;
   return file;
+}
+
+/**
+ * True when playback can fetch the same board from `config.gardenUrl`.
+ * Adventure gardens are prepared before the match, so the file must keep that copy.
+ * @param {object | null | undefined} config
+ */
+export function replayCanReloadGarden(config) {
+  if (config?.mode === 'adventure') return false;
+  const url = String(config?.gardenUrl || '');
+  if (url.startsWith('/maps/')) return true;
+  return /^https?:\/\//i.test(url);
 }
 
 /** @param {unknown} value */
@@ -351,6 +365,9 @@ export function parseReplayFile(raw) {
   if (!Array.isArray(data.frames)) throw new Error('Replay is missing frames');
   const config = replayConfigFromLive(data.config);
   if (!config) throw new Error('Replay is missing match config');
+  const garden = data.garden && typeof data.garden === 'object' && !Array.isArray(data.garden)
+    ? data.garden
+    : null;
   return {
     v: REPLAY_VERSION,
     sim: replaySimOf(data.sim),
@@ -365,6 +382,7 @@ export function parseReplayFile(raw) {
     config,
     frames: data.frames.map(cloneReplayFrame).filter(Boolean),
     cams: packReplayCams(data.cams),
+    ...(garden ? { garden } : {}),
   };
 }
 

@@ -20,7 +20,7 @@ import {
   workRadiusRingWorld,
 } from '../sim/gather.js';
 import {
-  SILO_ATTACH_RANGE_F,
+  siloAttachRangeF,
   liveSiloSources,
   silosAttachedTo,
   sourcesAttachableAt,
@@ -2167,6 +2167,7 @@ async function bootGame(canvas, bootCfg, { stress, animStress = 0, armyPerSide =
   function syncSiloPlacePreview() {
     const buildings = session.buildings;
     const owner = localPlayerId;
+    const reach = siloAttachRangeF(session, owner);
     const sources = liveSiloSources(buildings, owner);
     const rings = [];
     for (let i = 0; i < sources.length; i++) {
@@ -2174,7 +2175,7 @@ async function bootGame(canvas, bootCfg, { stress, animStress = 0, armyPerSide =
       rings.push({
         x: b.x,
         z: b.z,
-        radius: SILO_ATTACH_RANGE_F,
+        radius: reach,
         owner,
         rimKey: rimKeyForBuildingType(b.type),
       });
@@ -2182,9 +2183,9 @@ async function bootGame(canvas, bootCfg, { stress, animStress = 0, armyPerSide =
     const gx = placingGhostX;
     const gz = placingGhostZ;
     if (gx != null && gz != null) {
-      const attached = sourcesAttachableAt(buildings, owner, gx, gz, 'world');
+      const attached = sourcesAttachableAt(buildings, owner, gx, gz, 'world', session);
       const ghostRim = sharedRimKey(attached.map((src) => rimKeyForBuildingType(src.type)));
-      rings.push({ x: gx, z: gz, radius: SILO_ATTACH_RANGE_F, owner, rimKey: ghostRim });
+      rings.push({ x: gx, z: gz, radius: reach, owner, rimKey: ghostRim });
       const collars = [];
       const seen = new Set();
       appendConstructionRings(collars, seen);
@@ -2234,7 +2235,7 @@ async function bootGame(canvas, bootCfg, { stress, animStress = 0, armyPerSide =
         continue;
       }
       if (b.type === 'silo') {
-        const sources = sourcesAttachedToSilo(buildings, b, 'world');
+        const sources = sourcesAttachedToSilo(buildings, b, 'world', session);
         for (let s = 0; s < sources.length; s++) {
           if (!DROP_OFF_TYPES.has(sources[s].type)) continue;
           keys.add(`${b.owner}:${sources[s].type}`);
@@ -2253,7 +2254,7 @@ async function bootGame(canvas, bootCfg, { stress, animStress = 0, armyPerSide =
       const radius = campWorkRadiusWorld(st, b, buildings, session.field);
       const rimKey = rimKeyForBuildingType(b.type);
       rings.push({ x: b.x, z: b.z, radius: workRadiusRingWorld(radius), owner: b.owner, rimKey });
-      const silos = silosAttachedTo(buildings, b, 'world');
+      const silos = silosAttachedTo(buildings, b, 'world', session);
       for (let s = 0; s < silos.length; s++) {
         rings.push({
           x: silos[s].x,
@@ -2443,6 +2444,7 @@ async function bootGame(canvas, bootCfg, { stress, animStress = 0, armyPerSide =
     syncRallyFlagMarkers();
     syncActionRadialResearch();
     syncRadialMenuGate();
+    syncWorkRadiusRing();
   };
 
   function rallyPathOptsForOwner(owner) {

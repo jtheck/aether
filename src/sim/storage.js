@@ -14,9 +14,10 @@
 // in-range silo still counts as attached for drop-off / reach.
 
 import * as fx from './fixed.js';
+import { TILE_SIZE_F } from './field.js';
 import { addResource, getResource, RESOURCE_KINDS } from './resources.js';
 import { noteGathered } from './ownerStats.js';
-import { ownerHasTech, TECH } from './tech.js';
+import { ownerHasTech, TECH, techBitsHas } from './tech.js';
 
 export const RESOURCE_SLOT_LABELS = Object.freeze([
   '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c',
@@ -97,11 +98,17 @@ const SILO_SOURCE_TYPE_SET = new Set(SILO_SOURCE_TYPES);
 /**
  * Center-to-center reach. Adjacent farm (3) + silo (2) is 10; this allows a
  * few tiles of slack so a silo can sit on the path beside the worksite.
+ * Drayage adds one tile.
  */
-export const SILO_ATTACH_RANGE_F = 28;
+export const SILO_ATTACH_RANGE_F = 44;
+export const SILO_ATTACH_DRAYAGE_BONUS_F = TILE_SIZE_F;
+const SILO_ATTACH_DRAYAGE_F = SILO_ATTACH_RANGE_F + SILO_ATTACH_DRAYAGE_BONUS_F;
 const SILO_ATTACH_RANGE = fx.fromFloat(SILO_ATTACH_RANGE_F);
 const SILO_ATTACH_RANGE_SQ = fx.mul(SILO_ATTACH_RANGE, SILO_ATTACH_RANGE);
 const SILO_ATTACH_RANGE_SQ_F = SILO_ATTACH_RANGE_F * SILO_ATTACH_RANGE_F;
+const SILO_ATTACH_DRAYAGE = fx.fromFloat(SILO_ATTACH_DRAYAGE_F);
+const SILO_ATTACH_DRAYAGE_SQ = fx.mul(SILO_ATTACH_DRAYAGE, SILO_ATTACH_DRAYAGE);
+const SILO_ATTACH_DRAYAGE_SQ_F = SILO_ATTACH_DRAYAGE_F * SILO_ATTACH_DRAYAGE_F;
 
 /** Overflow income = 1/4, with leftover spread across ticks so bites of 2 still trickle. */
 export const OVERFLOW_NUM = 1;
@@ -134,13 +141,37 @@ function distSq(a, b, space) {
   return fx.dist2(a.x, a.z, b.x, b.z);
 }
 
-function rangeSq(space) {
+/**
+ * @param {'fixed' | 'world'} space
+ * @param {boolean} drayage
+ */
+function rangeSq(space, drayage) {
+  if (drayage) return space === 'world' ? SILO_ATTACH_DRAYAGE_SQ_F : SILO_ATTACH_DRAYAGE_SQ;
   return space === 'world' ? SILO_ATTACH_RANGE_SQ_F : SILO_ATTACH_RANGE_SQ;
 }
 
-/** @param {object} a @param {object} b @param {'fixed' | 'world'} [space] */
-export function withinSiloAttach(a, b, space = 'fixed') {
-  return distSq(a, b, space) <= rangeSq(space);
+/** @param {object | null | undefined} ctx @param {number} owner */
+function ownerHasDrayage(ctx, owner) {
+  return techBitsHas(ctx?.tech, owner, TECH.DRAYAGE);
+}
+
+/**
+ * Link reach in world units. Drayage adds one tile.
+ * @param {object | null | undefined} [ctx]
+ * @param {number} [owner]
+ */
+export function siloAttachRangeF(ctx, owner) {
+  return ownerHasDrayage(ctx, owner) ? SILO_ATTACH_DRAYAGE_F : SILO_ATTACH_RANGE_F;
+}
+
+/**
+ * @param {object} a
+ * @param {object} b
+ * @param {'fixed' | 'world'} [space]
+ * @param {boolean} [drayage]
+ */
+export function withinSiloAttach(a, b, space = 'fixed', drayage = false) {
+  return distSq(a, b, space) <= rangeSq(space, drayage);
 }
 
 /** @param {string | null | undefined} type */
@@ -154,18 +185,20 @@ export function isSiloSourceType(type) {
  * @param {object[] | null | undefined} buildings
  * @param {object | null | undefined} source
  * @param {'fixed' | 'world'} [space]
+ * @param {object | null | undefined} [ctx] world or session, for Drayage
  * @returns {object[]}
  */
-export function silosAttachedTo(buildings, source, space = 'fixed') {
+export function silosAttachedTo(buildings, source, space = 'fixed', ctx = null) {
   if (!buildings?.length || !source || !isSiloSourceType(source.type)) return [];
   if (!isLiveStorageBuilding(source)) return [];
   const o = source.owner | 0;
+  const drayage = ownerHasDrayage(ctx, o);
   /** @type {object[]} */
   const out = [];
   for (let i = 0; i < buildings.length; i++) {
     const b = buildings[i];
     if ((b.owner | 0) !== o || b.type !== 'silo' || !isLiveStorageBuilding(b)) continue;
-    if (withinSiloAttach(b, source, space)) out.push(b);
+    if (withinSiloAttach(b, source, space, drayage)) out.push(b);
   }
   return out;
 }
@@ -175,19 +208,21 @@ export function silosAttachedTo(buildings, source, space = 'fixed') {
  * @param {object[] | null | undefined} buildings
  * @param {object | null | undefined} silo
  * @param {'fixed' | 'world'} [space]
+ * @param {object | null | undefined} [ctx]
  * @returns {object[]}
  */
-export function sourcesAttachedToSilo(buildings, silo, space = 'fixed') {
+export function sourcesAttachedToSilo(buildings, silo, space = 'fixed', ctx = null) {
   if (!buildings?.length || !silo || silo.type !== 'silo' || !isLiveStorageBuilding(silo)) {
     return [];
   }
   const o = silo.owner | 0;
+  const drayage = ownerHasDrayage(ctx, o);
   /** @type {object[]} */
   const out = [];
   for (let i = 0; i < buildings.length; i++) {
     const b = buildings[i];
     if ((b.owner | 0) !== o || !isSiloSourceType(b.type) || !isLiveStorageBuilding(b)) continue;
-    if (withinSiloAttach(silo, b, space)) out.push(b);
+    if (withinSiloAttach(silo, b, space, drayage)) out.push(b);
   }
   return out;
 }
@@ -218,16 +253,18 @@ export function liveSiloSources(buildings, owner) {
  * @param {number} x
  * @param {number} z
  * @param {'fixed' | 'world'} [space]
+ * @param {object | null | undefined} [ctx]
  * @returns {object[]}
  */
-export function sourcesAttachableAt(buildings, owner, x, z, space = 'fixed') {
+export function sourcesAttachableAt(buildings, owner, x, z, space = 'fixed', ctx = null) {
   const sources = liveSiloSources(buildings, owner);
   if (!sources.length) return [];
   const ghost = { x, z };
+  const drayage = ownerHasDrayage(ctx, owner);
   /** @type {object[]} */
   const out = [];
   for (let i = 0; i < sources.length; i++) {
-    if (withinSiloAttach(ghost, sources[i], space)) out.push(sources[i]);
+    if (withinSiloAttach(ghost, sources[i], space, drayage)) out.push(sources[i]);
   }
   return out;
 }
@@ -238,16 +275,18 @@ export function sourcesAttachableAt(buildings, owner, x, z, space = 'fixed') {
  * @param {object[] | null | undefined} buildings
  * @param {object | null | undefined} silo
  * @param {'fixed' | 'world'} [space]
+ * @param {object | null | undefined} [ctx]
  */
-export function siloIsAttached(buildings, silo, space = 'fixed') {
+export function siloIsAttached(buildings, silo, space = 'fixed', ctx = null) {
   if (!silo || silo.type !== 'silo' || !isLiveStorageBuilding(silo) || !buildings?.length) {
     return false;
   }
   const o = silo.owner | 0;
+  const drayage = ownerHasDrayage(ctx, o);
   for (let i = 0; i < buildings.length; i++) {
     const b = buildings[i];
     if ((b.owner | 0) !== o || !isSiloSourceType(b.type) || !isLiveStorageBuilding(b)) continue;
-    if (withinSiloAttach(silo, b, space)) return true;
+    if (withinSiloAttach(silo, b, space, drayage)) return true;
   }
   return false;
 }
@@ -281,11 +320,13 @@ function isListedSource(type, types) {
  * @param {number} owner
  * @param {string | readonly string[]} sourceType
  * @param {'fixed' | 'world'} [space]
+ * @param {object | null | undefined} [ctx]
  */
-export function countSiloPairs(buildings, owner, sourceType, space = 'fixed') {
+export function countSiloPairs(buildings, owner, sourceType, space = 'fixed', ctx = null) {
   const types = sourceTypeList(sourceType);
   if (!buildings?.length || !types) return 0;
   const o = owner | 0;
+  const drayage = ownerHasDrayage(ctx, o);
   /** @type {object[]} */
   const silos = [];
   /** @type {object[]} */
@@ -299,7 +340,7 @@ export function countSiloPairs(buildings, owner, sourceType, space = 'fixed') {
   if (!silos.length || !sources.length) return 0;
 
   const used = new Uint8Array(sources.length);
-  const limit = rangeSq(space);
+  const limit = rangeSq(space, drayage);
   let pairs = 0;
   for (let s = 0; s < silos.length && pairs < MAX_SILO_PAIRS; s++) {
     let best = -1;
@@ -328,10 +369,11 @@ export function countSiloPairs(buildings, owner, sourceType, space = 'fixed') {
  * @param {'fixed' | 'world'} [space]
  * @returns {object | null}
  */
-export function unpairedSiloSource(buildings, owner, sourceType, space = 'fixed') {
+export function unpairedSiloSource(buildings, owner, sourceType, space = 'fixed', ctx = null) {
   const types = sourceTypeList(sourceType);
   if (!buildings?.length || !types) return null;
   const o = owner | 0;
+  const drayage = ownerHasDrayage(ctx, o);
   /** @type {object[]} */
   const silos = [];
   /** @type {object[]} */
@@ -345,7 +387,7 @@ export function unpairedSiloSource(buildings, owner, sourceType, space = 'fixed'
   if (!sources.length) return null;
 
   const used = new Uint8Array(sources.length);
-  const limit = rangeSq(space);
+  const limit = rangeSq(space, drayage);
   for (let s = 0; s < silos.length; s++) {
     let best = -1;
     let bestD = 0;
@@ -375,7 +417,7 @@ export function unpairedSiloSource(buildings, owner, sourceType, space = 'fixed'
  */
 export function ownerSlotCount(buildings, owner, kind, space = 'fixed', ctx = null) {
   if (storageUnlocksAllSlots(ctx)) return MAX_RESOURCE_SLOTS;
-  const pairs = countSiloPairs(buildings, owner, siloSourcesForKind(kind), space);
+  const pairs = countSiloPairs(buildings, owner, siloSourcesForKind(kind), space, ctx);
   return BASE_SLOTS + Math.min(MAX_SILO_PAIRS, pairs) * SLOTS_PER_SILO;
 }
 

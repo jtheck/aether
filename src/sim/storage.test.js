@@ -10,6 +10,7 @@ import {
   MAX_RESOURCE_SLOTS,
   SLOT_AMOUNT,
   SLOT_VIS,
+  SILO_ATTACH_DRAYAGE_BONUS_F,
   SILO_ATTACH_RANGE_F,
   addGatherIncome,
   countSiloPairs,
@@ -161,13 +162,29 @@ describe('silo pairing', () => {
     assert.equal(siloIsAttached(buildings, buildings[1]), false);
   });
 
+  it('drayage links a silo one tile farther', () => {
+    const gap = SILO_ATTACH_RANGE_F + SILO_ATTACH_DRAYAGE_BONUS_F;
+    const buildings = [camp(0, 0), silo(gap, 0)];
+    assert.equal(countSiloPairs(buildings, 0, 'camp'), 0);
+    assert.equal(siloIsAttached(buildings, buildings[1]), false);
+    const w = worldWith(buildings);
+    grantTech(w, 0, 'drayage');
+    assert.equal(countSiloPairs(buildings, 0, 'camp', 'fixed', w), 1);
+    assert.equal(siloIsAttached(buildings, buildings[1], 'fixed', w), true);
+    assert.equal(ownerSlotCount(buildings, 0, 'wood', 'fixed', w), BASE_SLOTS + 3);
+    const past = [camp(0, 0), silo(gap + SILO_ATTACH_DRAYAGE_BONUS_F, 0)];
+    assert.equal(siloIsAttached(past, past[1], 'fixed', w), false);
+  });
+
   it('lists every live source a ghost silo can attach to', () => {
-    const buildings = [camp(0, 0), farm(40, 0), mine(0, 8), well(8, 8)];
-    const near = sourcesAttachableAt(buildings, 0, fx.fromFloat(8), 0);
+    const ghostX = 8;
+    const farX = ghostX + SILO_ATTACH_RANGE_F + 8;
+    const buildings = [camp(0, 0), farm(farX, 0), mine(0, 8), well(8, 8)];
+    const near = sourcesAttachableAt(buildings, 0, fx.fromFloat(ghostX), 0);
     assert.equal(near.length, 3);
     assert.deepEqual(near.map((b) => b.type).sort(), ['camp', 'mine', 'well']);
-    assert.equal(sourcesAttachableAt(buildings, 0, fx.fromFloat(40), 0).length, 1);
-    assert.equal(sourcesAttachableAt(buildings, 0, fx.fromFloat(80), 0).length, 0);
+    assert.equal(sourcesAttachableAt(buildings, 0, fx.fromFloat(farX), 0).length, 1);
+    assert.equal(sourcesAttachableAt(buildings, 0, fx.fromFloat(farX + SILO_ATTACH_RANGE_F + 8), 0).length, 0);
   });
 
   it('skips unfinished, wrecked, and foreign sources', () => {

@@ -52,6 +52,7 @@ import {
 import {
   MAX_RESOURCE_SLOTS,
   SILO_ATTACH_RANGE_F,
+  siloAttachRangeF,
   siloSourcesForKind,
   ownerOverflowCap,
   ownerResourceCap,
@@ -179,7 +180,7 @@ export function generateEconomyCommands(w, field, entry) {
     let spot = gatherSite ? findDenseGatherSpot(field, build, base, gather.sites, order) : null;
     if (!spot) {
       spot = build === 'silo'
-        ? findSiloAttachSpot(field, around.x, around.y)
+        ? findSiloAttachSpot(field, around.x, around.y, siloAttachRangeF(w, owner))
         : findBuildSpot(field, w, build, around.x, around.y, gatherSite ? GATHER_SITE_REACH_SQ : 0);
     }
     if (spot) {
@@ -695,29 +696,32 @@ function chooseSiloAnchor(w, owner, bank, order) {
     const cap = ownerResourceCap(buildings, owner, kind, 'fixed', w);
     if ((bank[kind] | 0) < cap) continue;
     if (ownerSlotCount(buildings, owner, kind, 'fixed', w) >= MAX_RESOURCE_SLOTS) continue;
-    const source = unpairedSiloSource(buildings, owner, siloSourcesForKind(kind));
+    const source = unpairedSiloSource(buildings, owner, siloSourcesForKind(kind), 'fixed', w);
     if (!source) continue;
-    if (pendingSiloBeside(buildings, owner, source)) continue;
+    if (pendingSiloBeside(buildings, owner, source, w)) continue;
     return source;
   }
   return null;
 }
 
-function pendingSiloBeside(buildings, owner, source) {
+function pendingSiloBeside(buildings, owner, source, w) {
   if (!buildings) return false;
+  const drayage = siloAttachRangeF(w, owner) > SILO_ATTACH_RANGE_F;
   for (let i = 0; i < buildings.length; i++) {
     const b = buildings[i];
     if ((b.owner | 0) !== (owner | 0) || b.type !== 'silo') continue;
     if (b.hp != null && (b.hp | 0) <= 0) continue;
-    if (withinSiloAttach(b, source, 'fixed')) return true;
+    if (withinSiloAttach(b, source, 'fixed', drayage)) return true;
   }
   return false;
 }
 
 /** Dense ring search that stays inside silo attach range of (aroundX, aroundY). */
-function findSiloAttachSpot(field, aroundX, aroundY) {
+function findSiloAttachSpot(field, aroundX, aroundY, reachF = SILO_ATTACH_RANGE_F) {
   const type = 'silo';
-  const maxRing = (SILO_ATTACH_RANGE_F / TILE_SIZE_F) | 0;
+  const reach = reachF > 0 ? reachF : SILO_ATTACH_RANGE_F;
+  const drayage = reach > SILO_ATTACH_RANGE_F;
+  const maxRing = (reach / TILE_SIZE_F) | 0;
   for (let ring = 2; ring <= maxRing; ring++) {
     const r = ring * TILE_SIZE_F;
     const offsets = [
@@ -729,7 +733,7 @@ function findSiloAttachSpot(field, aroundX, aroundY) {
       const cy = aroundY + fx.fromInt(offsets[o][1] | 0);
       const snapped = snapBuildingWorld(type, cx, cy);
       if (!canPlaceBuildingAt(field, type, snapped.x, snapped.z)) continue;
-      if (!withinSiloAttach({ x: snapped.x, z: snapped.z }, { x: aroundX, z: aroundY }, 'fixed')) {
+      if (!withinSiloAttach({ x: snapped.x, z: snapped.z }, { x: aroundX, z: aroundY }, 'fixed', drayage)) {
         continue;
       }
       return { x: snapped.x, y: snapped.z };
@@ -812,8 +816,8 @@ function gatherSiteState(w, field, owner, base, order) {
     sites,
     campTile,
     mineTile,
-    unpairedCamp: !!unpairedSiloSource(buildings, owner, 'camp'),
-    unpairedMine: !!unpairedSiloSource(buildings, owner, 'mine'),
+    unpairedCamp: !!unpairedSiloSource(buildings, owner, 'camp', 'fixed', w),
+    unpairedMine: !!unpairedSiloSource(buildings, owner, 'mine', 'fixed', w),
   };
 }
 
@@ -1133,7 +1137,7 @@ function chooseCapRelief(w, owner, inv, full, bank, gather) {
   if (
     full.food
     && inv.farmSites === 0
-    && !unpairedSiloSource(w.buildings, owner, 'farm')
+    && !unpairedSiloSource(w.buildings, owner, 'farm', 'fixed', w)
     && canUnlockKind(w, owner, 'food')
     && affordable(bank, getBuildingCost('farm'))
   ) {

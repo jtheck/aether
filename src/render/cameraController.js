@@ -37,9 +37,12 @@ export const RMB_PAN_MIN_HOLD_MS = 300;
 
 // Beta: 0 = straight down, π/2 = horizon. Horizon at both ends; play sits in
 // a look-down trough. Smoothstep both legs so zoom never slams pitch.
-const MIN_BETA = 0.82;
-const MAX_BETA = 1.2;
-const CLOSE_BETA = 1.2;
+// Horizon ends stay put. The trough drops by the old gap between them (1.2 − 0.82).
+export const CAMERA_HORIZON_BETA = 1.2;
+export const CAMERA_LOOK_DOWN_BETA = 0.82 - (CAMERA_HORIZON_BETA - 0.82);
+const MAX_BETA = CAMERA_HORIZON_BETA;
+const CLOSE_BETA = MAX_BETA;
+const MIN_BETA = CAMERA_LOOK_DOWN_BETA;
 /** Normalized zoom where the look-down trough bottoms (0 = closest). */
 export const CAMERA_CLOSE_SPAN = 0.32;
 const CLOSE_SPAN = CAMERA_CLOSE_SPAN;
@@ -57,15 +60,17 @@ const CLOSE_FOV_HOLD = CAMERA_CLOSE_FOV_HOLD;
 export const CAMERA_FOV_LEAD = 0.22;
 const FOV_SPAN_T = 1 - (CLOSE_FOV_SPAN - CLOSE_FOV_HOLD) / (1 - CLOSE_FOV_HOLD);
 const FOV_POWER = Math.log(CAMERA_FOV_LEAD) / Math.log(Math.max(1e-6, FOV_SPAN_T));
-/** FOV tracks the zoom-derived target - tight enough to ride the close slice. */
-export const FOV_CHASE_RATE = 12;
-/** Catch-up cap (rad/s). Stops a slam from sprinting the last 20°. */
-export const FOV_MAX_SPEED = 1.2;
-/** How fast FOV speed may change (rad/s²). */
-export const FOV_MAX_ACCEL = 8.5;
+/**
+ * Lens stays with zoom, same follow as the pitch. A floor stop should not
+ * leave a long widen to watch, still short of opening the whole lens in one frame.
+ */
+export const FOV_CHASE_RATE = 36;
 const FOV_CHASE_EPS = 1e-4;
-/** Pitch follows zoom, but a hard slam must not whip horizon in one frame. */
-export const BETA_CHASE_RATE = 9;
+/**
+ * Pitch stays with zoom. Fast enough that a floor stop does not leave a long
+ * look to watch, still short of snapping the horizon in one frame.
+ */
+export const BETA_CHASE_RATE = 36;
 /** Quiet ms after the last zoom impulse before a landing may stick on the trough. */
 export const ZOOM_TEND_IDLE_MS = 100;
 /** Normalized: must already be on the dest to hold. Never reach out and pull. */
@@ -185,8 +190,48 @@ function zoomSpeedForNormalized(normalized) {
   return ZOOM_MID_SPEED + t * (ZOOM_EDGE_SPEED - ZOOM_MID_SPEED);
 }
 
-/** Exponential chase while Space is held - rushes in from far, then sticks. */
+/** Far catch-up while Space is held. */
 export const FOLLOW_ZIP_RATE = 18;
+/**
+ * Once the look target is on the unit, ride looser. A collision shove is a
+ * short position kick; a tight spring copies it into the frame.
+ */
+export const FOLLOW_NEAR_RATE = 7;
+/** Inside this distance the loose rate is full. */
+export const FOLLOW_NEAR_DIST = 4;
+/** At and beyond this distance, follow is full zip. */
+export const FOLLOW_ZIP_DIST = 18;
+
+/** Light default distance: a step out from the closest zoom. */
+export const CAMERA_DETENT_LIFT = 20;
+/** Outward drift while following, when closer than the detent. Slow on purpose. */
+export const FOLLOW_DETENT_RATE = 0.6;
+/** Quiet ms after the last zoom impulse before follow may ease toward the detent. */
+export const FOLLOW_DETENT_IDLE_MS = 240;
+
+/**
+ * @param {number} dist world units from the look target to the follow point
+ */
+export function followChaseRate(dist) {
+  const d = Math.max(0, Number(dist) || 0);
+  if (d <= FOLLOW_NEAR_DIST) return FOLLOW_NEAR_RATE;
+  if (d >= FOLLOW_ZIP_DIST) return FOLLOW_ZIP_RATE;
+  const t = (d - FOLLOW_NEAR_DIST) / (FOLLOW_ZIP_DIST - FOLLOW_NEAR_DIST);
+  const s = t * t * (3 - 2 * t);
+  return FOLLOW_NEAR_RATE + s * (FOLLOW_ZIP_RATE - FOLLOW_NEAR_RATE);
+}
+
+/**
+ * Default close distance. A little past the zoom floor, still well inside the
+ * look-down trough. Clamped into the live radius limits.
+ * @param {number} minR
+ * @param {number} maxR
+ */
+export function cameraDetentRadius(minR, maxR) {
+  const lo = Number(minR) || 0;
+  const hi = Number.isFinite(Number(maxR)) ? Number(maxR) : lo + CAMERA_DETENT_LIFT;
+  return Math.min(Math.max(lo, hi), Math.max(lo, lo + CAMERA_DETENT_LIFT));
+}
 
 /**
  * Look-target shift that keeps `aim` under the cursor while zooming in.
@@ -306,7 +351,6 @@ export function createCameraController(camera, canvas, opts = {}) {
   /** Hit min radius - stay there until a zoom-out. Stops the wall bounce. */
   let zoomFloored = false;
   let zoomOutThisTick = false;
-  let fovVel = 0;
   /** Ground under the pointer - zoom-in drifts the look target toward it. */
   /** @type {{ x: number, z: number } | null} */
   let zoomFocus = null;
@@ -387,7 +431,6 @@ export function createCameraController(camera, canvas, opts = {}) {
       camera.lowerRadiusLimit = ARC_MIN_RADIUS;
       camera.beta = Math.max(ARC_BETA_MIN, Math.min(ARC_BETA_MAX, camera.beta));
       writeFov(CAMERA_BASE_FOV);
-      fovVel = 0;
       velocity.radius = 0;
       velocity.alpha = 0;
       zoomTend = false;
@@ -681,7 +724,6 @@ export function createCameraController(camera, canvas, opts = {}) {
 
   function snapFov() {
     writeFov(fovDest());
-    fovVel = 0;
   }
 
   function destBeta() {
@@ -715,41 +757,37 @@ export function createCameraController(camera, canvas, opts = {}) {
   function fovCatching() {
     const dest = fovDest();
     const cur = Number.isFinite(camera.fov) ? camera.fov : dest;
-    return Math.abs(cur - dest) > FOV_CHASE_EPS || Math.abs(fovVel) > FOV_CHASE_EPS;
+    return Math.abs(cur - dest) > FOV_CHASE_EPS;
   }
 
   function chaseFov(dtSec) {
     const dest = fovDest();
-    const cur = Number.isFinite(camera.fov) ? camera.fov : CAMERA_BASE_FOV;
-    const dt = Math.max(0, dtSec);
-    if (dt <= 0) return;
-
-    const err = dest - cur;
-    if (Math.abs(err) < FOV_CHASE_EPS && Math.abs(fovVel) < FOV_CHASE_EPS) {
-      fovVel = 0;
-      writeFov(dest);
-      return;
-    }
-
-    const desired = Math.max(-FOV_MAX_SPEED, Math.min(FOV_MAX_SPEED, err * FOV_CHASE_RATE));
-    const stop = (fovVel * fovVel) / (2 * FOV_MAX_ACCEL);
-    const targetVel =
-      fovVel !== 0 && Math.sign(fovVel) === Math.sign(err) && Math.abs(err) <= stop ? 0 : desired;
-    const maxDv = FOV_MAX_ACCEL * dt;
-    fovVel += Math.max(-maxDv, Math.min(maxDv, targetVel - fovVel));
-    fovVel = Math.max(-FOV_MAX_SPEED, Math.min(FOV_MAX_SPEED, fovVel));
-
-    let next = cur + fovVel * dt;
-    if ((dest - cur) * (dest - next) <= 0) {
-      next = dest;
-      fovVel = 0;
-    }
-    writeFov(next);
+    const cur = Number.isFinite(camera.fov) ? camera.fov : dest;
+    const u = 1 - Math.exp(-FOV_CHASE_RATE * Math.max(0, dtSec));
+    const next = cur + (dest - cur) * u;
+    writeFov(Math.abs(next - dest) < FOV_CHASE_EPS ? dest : next);
   }
 
   function playRadius() {
     const { minR, maxR } = radiusLimits();
     return cameraPlayRadius(minR, maxR);
+  }
+
+  /**
+   * While follow is locked, ease outward toward the close detent if we are
+   * inside it. Farther zooms stay where the player left them. An active zoom
+   * owns the radius until it goes quiet.
+   */
+  function applyFollowDetent(dt, minR, maxR) {
+    if (!followActive || zoomTend || ease || arcRotate) return;
+    if (zoomIdleMs < FOLLOW_DETENT_IDLE_MS) return;
+    if (Math.abs(velocity.radius) >= ZOOM_THRESHOLD) return;
+    const dest = cameraDetentRadius(minR, maxR);
+    if (camera.radius >= dest - 0.05) return;
+    zoomFloored = false;
+    const u = 1 - Math.exp(-FOLLOW_DETENT_RATE * Math.max(0, dt));
+    camera.radius += (dest - camera.radius) * u;
+    if (camera.radius > dest - 0.12) camera.radius = dest;
   }
 
   function predictZoomRestRadius() {
@@ -1252,7 +1290,8 @@ export function createCameraController(camera, canvas, opts = {}) {
 
     const t = getTarget();
     if (followActive) {
-      const next = chaseToward(t.x, t.z, followX, followZ, dt);
+      const dist = Math.hypot(followX - t.x, followZ - t.z);
+      const next = chaseToward(t.x, t.z, followX, followZ, dt, followChaseRate(dist));
       clampTargetPan(next.x, next.z);
     } else {
       clampTargetPan(t.x + velocity.panX, t.z + velocity.panZ);
@@ -1341,6 +1380,7 @@ export function createCameraController(camera, canvas, opts = {}) {
     }
 
     zoomOutThisTick = false;
+    applyFollowDetent(dt, minR, maxR);
 
     if (!arcRotate) {
       chaseBeta(dt);

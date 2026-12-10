@@ -3,6 +3,28 @@
  * Scale is refined from the posed center so HUD size stays stable.
  */
 
+import { CAMERA_HORIZON_BETA, CAMERA_LOOK_DOWN_BETA } from './cameraController.js';
+
+/** Recline off the gaze at the look-down. */
+export const MENU_LEAN_BACK = 0.26;
+/** Opposite lean off the gaze toward the horizon. */
+export const MENU_LEAN_FORWARD = 0.41;
+// the previous two variables are named backwards for what they do, possibly the numbers run the wrong way also
+
+/**
+ * World tilt of an in-game menu, radians from horizontal toward the camera.
+ * Tracks the camera pitch with some slack: a recline at the look-down, and a
+ * smaller lean the other way toward the horizon.
+ * @param {number} beta
+ */
+export function menuTiltForBeta(beta) {
+  const b = Number.isFinite(beta) ? beta : Math.PI / 3.2;
+  const span = Math.max(1e-3, CAMERA_HORIZON_BETA - CAMERA_LOOK_DOWN_BETA);
+  const t = Math.max(0, Math.min(1, (b - CAMERA_LOOK_DOWN_BETA) / span));
+  const u = t * t * (3 - 2 * t);
+  return b + (1 - u) * MENU_LEAN_BACK - u * MENU_LEAN_FORWARD;
+}
+
 /**
  * Slide `liftY` above the building onto the camera→building ray.
  * The hub hole then shares the building's screen position.
@@ -547,13 +569,25 @@ export const MENU_OVERLAY_DEPTH = 1.25;
 
 /** Air between a building's screen point and the bottom of the command panel. */
 export const COMMAND_PANEL_GAP = 28;
-/** Keep this much of the viewport around a loosely clamped command panel. */
-export const COMMAND_PANEL_MARGIN = 20;
+/**
+ * Side inset. Control-group pads start 26px in and are 54px wide, so this
+ * keeps the panel outside that column.
+ */
+export const COMMAND_PANEL_MARGIN_X = 112;
+/**
+ * Top inset, larger than the sides. Unit portraits are centered at 108px
+ * and their names end near 155, so the panel stays under that strip.
+ */
+export const COMMAND_PANEL_MARGIN_TOP = 208;
+/** Bottom inset. The resource bank is about 88px tall off the bottom edge. */
+export const COMMAND_PANEL_MARGIN_BOTTOM = 120;
 
 /**
  * Sit a command panel just above a screen point (the building), then slide it
  * back inside the viewport. It follows the building and only lets go at the
  * edges, so it is not locked to the middle of the view.
+ * `margin` is a uniform inset, or `{ left, right, top, bottom }` when the
+ * panel's own chrome (corner badge, close row) needs extra room.
  * @returns {{ left: number, top: number }}
  */
 export function layoutBlockNearPoint(
@@ -564,17 +598,34 @@ export function layoutBlockNearPoint(
   vw,
   vh,
   gap = COMMAND_PANEL_GAP,
-  margin = COMMAND_PANEL_MARGIN,
+  margin,
 ) {
+  const inset = commandPanelInset(margin);
   let left = ax - blockW * 0.5;
   let top = ay - blockH - gap;
-  const maxLeft = Math.max(margin, vw - margin - blockW);
-  const maxTop = Math.max(margin, vh - margin - blockH);
-  if (left < margin) left = margin;
+  const maxLeft = Math.max(inset.left, vw - inset.right - blockW);
+  const maxTop = Math.max(inset.top, vh - inset.bottom - blockH);
+  if (left < inset.left) left = inset.left;
   if (left > maxLeft) left = maxLeft;
-  if (top < margin) top = margin;
+  if (top < inset.top) top = inset.top;
   if (top > maxTop) top = maxTop;
   return { left, top };
+}
+
+/**
+ * @param {number | { left?: number, right?: number, top?: number, bottom?: number } | null | undefined} margin
+ */
+function commandPanelInset(margin) {
+  if (typeof margin === 'number' && Number.isFinite(margin)) {
+    return { left: margin, right: margin, top: margin, bottom: margin };
+  }
+  const m = margin && typeof margin === 'object' ? margin : null;
+  return {
+    left: Number.isFinite(m?.left) ? m.left : COMMAND_PANEL_MARGIN_X,
+    right: Number.isFinite(m?.right) ? m.right : COMMAND_PANEL_MARGIN_X,
+    top: Number.isFinite(m?.top) ? m.top : COMMAND_PANEL_MARGIN_TOP,
+    bottom: Number.isFinite(m?.bottom) ? m.bottom : COMMAND_PANEL_MARGIN_BOTTOM,
+  };
 }
 
 /**

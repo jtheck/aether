@@ -72,23 +72,24 @@ export function attackDoorInRange(w, i, door) {
   return true;
 }
 
-export function attackDoorStandPoint(w, i, door) {
-  const stand = fx.fromFloat(DOOR_STAND_F);
+const DOOR_STAND = fx.fromFloat(DOOR_STAND_F);
+
+export function attackDoorStandPoint(w, i, door, out = null) {
   const dx = w.px[i] - door.x;
   const dy = w.py[i] - door.z;
   const dist = fx.len(dx, dy);
   const nx = dist > 0 ? fx.div(dx, dist) : fx.ONE;
   const ny = dist > 0 ? fx.div(dy, dist) : 0;
-  return {
-    x: door.x + fx.mul(nx, stand),
-    y: door.z + fx.mul(ny, stand),
-  };
+  const point = out || { x: 0, y: 0 };
+  point.x = door.x + fx.mul(nx, DOOR_STAND);
+  point.y = door.z + fx.mul(ny, DOOR_STAND);
+  return point;
 }
 
-export function attackDoorStandPointOnField(w, field, i, door) {
-  const raw = attackDoorStandPoint(w, i, door);
-  const snapped = field ? snapToPassable(field, raw.x, raw.y) : null;
-  return snapped ? { x: snapped.x, y: snapped.y } : raw;
+export function attackDoorStandPointOnField(w, field, i, door, out = null) {
+  const raw = attackDoorStandPoint(w, i, door, out);
+  if (!field) return raw;
+  return snapToPassable(field, raw.x, raw.y, 8, raw) || raw;
 }
 
 /** One record per shut door. Open authored doors are not targets. */

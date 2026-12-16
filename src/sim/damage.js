@@ -3,7 +3,7 @@
 import { clearPath, queuePath, attackStandPoint } from './path.js';
 import { claimEngagement } from './engagement.js';
 import { meleeMissesAir } from './attackMode.js';
-import { getUnitDef, isTransport, UNIT } from './unitTypes.js';
+import { FIRE_TAKEN_DEN, fireTakenNum, getUnitDef, isTransport, UNIT } from './unitTypes.js';
 import { isHostile } from './teams.js';
 import { storyProtectsOwner } from './storyProtect.js';
 import { releaseTransportPickup, unloadPassengers } from './transport.js';
@@ -12,6 +12,8 @@ import { armChaseLeash } from './leash.js';
 import { creditDamagedBy, noteWarriorDamage } from './champion.js';
 import { noteOwnerKill, noteOwnerLoss } from './ownerStats.js';
 import { noteDeathFlee } from './deathFlee.js';
+
+const retaliateStand = { x: 0, y: 0 };
 
 /**
  * @param {object} w
@@ -53,6 +55,31 @@ export function applyDamage(w, target, amount, source = -1) {
   return true;
 }
 
+/**
+ * Fire damage. Units with fireTaken below FIRE_TAKEN_DEN keep that fraction
+ * and bank the remainder, so a 2-damage ground pulse still adds up on a tank.
+ */
+export function applyFireDamage(w, target, amount, source = -1) {
+  if (amount <= 0 || target < 0 || target >= w.count || !w.alive[target]) return false;
+  const num = fireTakenNum(w.type[target]);
+  if (num >= FIRE_TAKEN_DEN) return applyDamage(w, target, amount, source);
+  if (num <= 0) return false;
+  if (storyProtectsOwner(w, w.owner[target])) return false;
+
+  const acc = w.fireTakenAcc;
+  const prev = acc ? acc[target] : 0;
+  const bank = amount * num + prev;
+  const dealt = Math.floor(bank / FIRE_TAKEN_DEN);
+  const rem = bank - dealt * FIRE_TAKEN_DEN;
+  if (dealt <= 0) {
+    if (acc) acc[target] = rem;
+    return false;
+  }
+  if (!applyDamage(w, target, dealt, source)) return false;
+  if (acc && w.alive[target]) acc[target] = rem;
+  return true;
+}
+
 /** Idle / attack-move victims chase the unit that just hurt them. */
 function tryRetaliate(w, victim, attacker) {
   if (attacker < 0 || attacker >= w.count || !w.alive[attacker]) return;
@@ -70,7 +97,7 @@ function tryRetaliate(w, victim, attacker) {
   w.order[victim] = w.ORDER.ATTACK;
   armChaseLeash(w, victim);
   claimEngagement(w, victim, attacker);
-  const stand = attackStandPoint(w, victim, attacker);
+  const stand = attackStandPoint(w, victim, attacker, retaliateStand);
   queuePath(w, victim, stand.x, stand.y);
 }
 
@@ -104,6 +131,7 @@ export function kill(w, i, source = -1) {
   if (w.locustStacks) w.locustStacks[i] = 0;
   if (w.locustHops) w.locustHops[i] = 0;
   if (w.locustAcc) w.locustAcc[i] = 0;
+  if (w.fireTakenAcc) w.fireTakenAcc[i] = 0;
   if (w.locustSource) w.locustSource[i] = -1;
   if (w.engagementTarget) w.engagementTarget[i] = -1;
   if (w.engagementSlot) w.engagementSlot[i] = -1;

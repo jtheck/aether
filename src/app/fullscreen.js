@@ -1,5 +1,7 @@
 // Page / window fullscreen - Fullscreen API, desktop F11, or a filled-window heuristic.
 
+import { t } from '../i18n/i18n.js';
+
 const SIZE_SLACK = 2;
 
 function documentFullscreenElement(doc) {
@@ -40,7 +42,7 @@ export function isPageFullscreen(root = globalThis) {
 }
 
 export function fullscreenButtonLabel(on) {
-  return on ? 'Exit [F11]' : 'Fullscreen [F11]';
+  return on ? t('Exit [F11]') : t('Fullscreen [F11]');
 }
 
 /**

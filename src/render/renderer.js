@@ -56,7 +56,7 @@ import { GATHER_ACT } from '../sim/gather.js';
 import { MAX_PROJECTILES, PROJECTILE_DESPAWN } from '../sim/projectiles.js';
 import { getProjectileDef, PROJECTILE, PROJECTILE_MESH } from '../sim/projectileTypes.js';
 import { HEIGHT_AMPLITUDE, TILE_SIZE_F, WORLD_HALF_F, worldHalfFFromField, worldHalfZFFromField } from '../sim/field.js';
-import { cameraZoomNormalized, createCameraController, resolveCameraExtents, unitZoomScale, unitZoomScaleMaxForDef } from './cameraController.js';
+import { cameraZoomNormalized, createCameraController, resolveCameraExtents, unitZoomScale, unitZoomScaleMaxForDef, UNIT_ZOOM_SCALE_MAX, VEHICLE_ZOOM_SCALE_MAX } from './cameraController.js';
 import { MODEL_BASE_SCALE } from './modelScale.js';
 import { capacityFor } from '../sim/capacity.js';
 import {
@@ -1326,12 +1326,25 @@ export async function createRenderer(canvas, capacity, opts = {}) {
   }
 
   /** Authored size at min radius; grows with orbit zoom (visual only). */
+  let zoomKeyR = NaN;
+  let zoomKeyMin = NaN;
+  let zoomKeyMax = NaN;
+  let zoomInfantry = 1;
+  let zoomVehicle = 1;
   function currentUnitZoomScale(def) {
     const r = viewDistance();
     if (!Number.isFinite(r)) return 1;
     const minR = camera.lowerRadiusLimit ?? 50;
     const maxR = camera.upperRadiusLimit ?? r;
-    return MODEL_BASE_SCALE * unitZoomScale(cameraZoomNormalized(r, minR, maxR), unitZoomScaleMaxForDef(def));
+    if (r !== zoomKeyR || minR !== zoomKeyMin || maxR !== zoomKeyMax) {
+      zoomKeyR = r;
+      zoomKeyMin = minR;
+      zoomKeyMax = maxR;
+      const n = cameraZoomNormalized(r, minR, maxR);
+      zoomInfantry = MODEL_BASE_SCALE * unitZoomScale(n, UNIT_ZOOM_SCALE_MAX);
+      zoomVehicle = MODEL_BASE_SCALE * unitZoomScale(n, VEHICLE_ZOOM_SCALE_MAX);
+    }
+    return unitZoomScaleMaxForDef(def) === VEHICLE_ZOOM_SCALE_MAX ? zoomVehicle : zoomInfantry;
   }
 
   function rebuildTileGrid(snap) {

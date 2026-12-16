@@ -12,26 +12,27 @@ import { formatWorkshopRef, isWorkshopRef, parseWorkshopRef } from './workshop.j
 import { flattenCampaignChapters, formatPackRef, isCampaignBundle, normalizeCampaignIndex } from '../story/campaignPack.js';
 import { fetchOfficialHouseMaps, gardenPreviewDataUrl, lobbyMapPreviewUrl } from '../houseMapCatalog.js';
 import { getLadderAssignment } from './ladderSession.js';
+import { getActiveLocale, localize, onLocaleChange, t } from '../i18n/i18n.js';
 
 /**
  * @param {object} lobby
  * @returns {{ title: string, meta: string, label: string }}
  */
 export function formatTypeLobbyRow(lobby) {
-  const title = (lobby.hostName ?? '').trim() || 'Open lobby';
+  const title = (lobby.hostName ?? '').trim() || t('Open lobby');
   const seats = `${lobby.playerCount ?? 0}/${lobby.maxPlayers ?? 0}`;
   const chapter = String(lobby.settings?.chapter || '');
   const mapName = cleanMapName(lobby.settings?.mapName);
   const field = lobby.mode !== 'adventure' && chapter
-    ? (mapName || 'custom map')
-    : lobby.settings?.fieldSize;
+    ? (mapName || t('custom map'))
+    : t(lobby.settings?.fieldSize || '');
   const watching = lobby.spectatorCount
     ?? (Array.isArray(lobby.spectators) ? lobby.spectators.length : 0);
   const bits = [seats];
   if (field) bits.push(field);
-  if (watching > 0) bits.push(`${watching} watching`);
+  if (watching > 0) bits.push(t('{n} watching', { n: watching }));
   const meta = bits.join('  ·  ');
-  return { title, meta, label: `Join ${title}, ${seats}` };
+  return { title, meta, label: t('Join {title}, {seats}', { title, seats }) };
 }
 
 /**
@@ -49,9 +50,12 @@ export function formatLockstepStallTitle(names) {
     list.push(name);
   }
   if (list.length === 0) return '';
-  if (list.length === 1) return `${list[0]} is lagging`;
-  if (list.length === 2) return `${list[0]} and ${list[1]} are lagging`;
-  return `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]} are lagging`;
+  if (list.length === 1) return t('{name} is lagging', { name: list[0] });
+  if (list.length === 2) return t('{a} and {b} are lagging', { a: list[0], b: list[1] });
+  return t('{list} and {last} are lagging', {
+    list: list.slice(0, -1).join(', '),
+    last: list[list.length - 1],
+  });
 }
 
 /** Seat names for the player ids lockstep is waiting on. */
@@ -62,7 +66,7 @@ export function namesForLockstepWaiters(seats, waiterIds) {
     const seat = (seats || []).find((s) => (
       s?.kind === 'human' && Number.isInteger(s.index) && s.index === playerId
     ));
-    names.push((seat?.name || '').trim() || `Player ${playerId + 1}`);
+    names.push((seat?.name || '').trim() || t('Player {n}', { n: playerId + 1 }));
   }
   return names;
 }
@@ -72,9 +76,9 @@ export function namesForLockstepWaiters(seats, waiterIds) {
  * @returns {{ title: string, meta: string }}
  */
 function ladderMatchTitle(mode) {
-  if (mode === 'teams') return '2v2 Ladder';
-  if (mode === 'koth') return 'KOTH Ladder';
-  return '1v1 Ladder';
+  if (mode === 'teams') return t('2v2 Ladder');
+  if (mode === 'koth') return t('KOTH Ladder');
+  return t('1v1 Ladder');
 }
 
 function ladderRating(userId) {
@@ -89,6 +93,7 @@ export function formatMatchStatus(state) {
   const mode = getMode(state.mode);
   const name = (state.hostName ?? '').trim();
   const seats = `${state.playerCount ?? 0}/${state.maxPlayers ?? mode?.maxPlayers ?? 0}`;
+  const modeName = t(mode?.name ?? 'lobby');
   if (state.ranked) {
     const title = ladderMatchTitle(state.mode);
     if (state.mode === 'onevsone') {
@@ -96,42 +101,45 @@ export function formatMatchStatus(state) {
         .filter((seat) => seat?.kind === 'human')
         .map((seat) => (seat.name || '').trim())
         .filter(Boolean);
-      if (names.length >= 2) return { title, meta: `${names[0]} vs ${names[1]}` };
+      if (names.length >= 2) return { title, meta: t('{a} vs {b}', { a: names[0], b: names[1] }) };
     }
     return { title, meta: seats };
   }
-  if (state.watching) return { title: name ? `Watching ${name}` : 'Watching', meta: seats };
-  if (state.hosting) return { title: `Your ${mode?.name ?? 'lobby'}`, meta: seats };
-  return { title: name ? `In ${name}'s ${mode?.name ?? 'lobby'}` : 'In lobby', meta: seats };
+  if (state.watching) return { title: name ? t('Watching {name}', { name }) : t('Watching'), meta: seats };
+  if (state.hosting) return { title: t('Your {mode}', { mode: modeName }), meta: seats };
+  return {
+    title: name ? t("In {name}'s {mode}", { name, mode: modeName }) : t('In lobby'),
+    meta: seats,
+  };
 }
 
 /** @param {{ name?: string, userId?: string | null }} seat @param {string | null} localId */
 export function formatSeatName(seat, localId, kingOwner = -1) {
-  const name = (seat.name || 'Player').trim() || 'Player';
-  const you = sameUserId(seat.userId, localId) ? ' (you)' : '';
+  const name = (seat.name || '').trim() || t('Player');
+  const shown = sameUserId(seat.userId, localId) ? t('{name} (you)', { name }) : name;
   const crowned = !seat.watching && kingOwner >= 0 && (seat.index | 0) === kingOwner;
-  return `${crowned ? '👑 ' : ''}${name}${you}`;
+  return `${crowned ? '👑 ' : ''}${shown}`;
 }
 
 /** @param {string} modeId */
 export function formatCreateLobbyLabel(modeId) {
   const mode = getMode(modeId);
-  return mode ? `Create ${mode.name} lobby` : 'Create lobby';
+  return mode ? t('Create {mode} lobby', { mode: t(mode.name) }) : t('Create lobby');
 }
 
 /** @param {number} ms */
 export function formatCountdown(ms) {
   const s = Math.max(0, Math.ceil(ms / 1000));
-  return s <= 0 ? 'Starting…' : `Starting in ${s}`;
+  return s <= 0 ? t('Starting…') : t('Starting in {n}', { n: s });
 }
 
 /** @param {string} reason */
 export function formatStartLabel(can, reason, countdownMs, phase) {
-  if (phase === 'playing') return 'In match';
-  if (phase === 'starting') return 'Starting…';
+  if (phase === 'playing') return t('In match');
+  if (phase === 'starting') return t('Starting…');
   if (phase === 'countdown') return formatCountdown(countdownMs);
-  if (!can) return reason || 'Start';
-  return 'Start';
+  if (!can) return reason ? localize(reason) : t('Start');
+  return t('Start');
 }
 
 /**
@@ -227,8 +235,10 @@ function paintAuto(row, seat, hostAuto) {
   }
   const filled = seat.kind === 'ai';
   btn.dataset.autoSeat = String(seat.index);
-  btn.textContent = 'Auto';
-  btn.title = filled ? `${lobbyAiLabel(seat.ai)}. Click for the next one` : 'Fill this seat with Auto';
+  btn.textContent = t('Auto');
+  btn.title = filled
+    ? t('{ai}. Click for the next one', { ai: t(lobbyAiLabel(seat.ai)) })
+    : t('Fill this seat with Auto');
 }
 
 function paintSeats(container, seats, {
@@ -238,13 +248,13 @@ function paintSeats(container, seats, {
   if (!container) return;
   const groups = teams
     ? [
-      { label: 'Team A', items: seats.filter((s) => s.team === 0) },
-      { label: 'Team B', items: seats.filter((s) => s.team === 1) },
+      { label: t('Team A'), items: seats.filter((s) => s.team === 0) },
+      { label: t('Team B'), items: seats.filter((s) => s.team === 1) },
     ]
-    : [{ label: compact ? '' : 'Players', items: seats }];
+    : [{ label: compact ? '' : t('Players'), items: seats }];
   if (spectators?.length) {
     groups.push({
-      label: 'Watching',
+      label: t('Watching'),
       items: spectators.map((s) => ({
         kind: 'human',
         name: s.name,
@@ -309,12 +319,12 @@ function paintSeats(container, seats, {
         if (statusEl) {
           statusEl.style.cursor = canFollow ? 'pointer' : '';
           statusEl.style.textDecoration = following ? 'underline' : '';
-          statusEl.title = canFollow ? (following ? 'Following' : 'Follow replay') : '';
+          statusEl.title = canFollow ? (following ? t('Following') : t('Follow replay')) : '';
         }
         paintMoves(row, seat.userId, hostMoves);
         paintAuto(row, seat, false);
       } else if (seat.kind === 'ai') {
-        setText(nameEl, `Auto · ${lobbyAiLabel(seat.ai)}`);
+        setText(nameEl, t('Auto · {ai}', { ai: t(lobbyAiLabel(seat.ai)) }));
         if (nameEl) nameEl.style.color = lobbyAiColor(seat.ai);
         setText(statusEl, '');
         delete row.dataset.replayUser;
@@ -326,7 +336,7 @@ function paintSeats(container, seats, {
         paintMoves(row, '', hostMoves && teams, seat.index);
         paintAuto(row, seat, hostAuto);
       } else {
-        setText(nameEl, 'Waiting…');
+        setText(nameEl, t('Waiting…'));
         if (nameEl) nameEl.style.color = '';
         setText(statusEl, '');
         delete row.dataset.replayUser;
@@ -404,9 +414,9 @@ function chapterChoice(id, name, group = '') {
 
 function unknownChapterLabel(chapterId) {
   const cur = String(chapterId || '');
-  if (cur.toLowerCase().startsWith('pack:')) return 'Custom campaign';
-  if (cur === 'session') return 'Custom map';
-  if (isWorkshopRef(cur)) return 'Workshop map';
+  if (cur.toLowerCase().startsWith('pack:')) return t('Custom campaign');
+  if (cur === 'session') return t('Custom map');
+  if (isWorkshopRef(cur)) return t('Workshop map');
   return '';
 }
 
@@ -419,13 +429,13 @@ export function adventureLobbySources(workshopItems, localChapters, current, sea
   const official = selectableAdventureChapters(search, hostname)
     .filter((c) => c.garden)
     .map((c) => chapterChoice(c.id, c.name, c.episode || ''));
-  if (official.length) sources.push({ id: 'official', name: 'Adventure', chapters: official });
+  if (official.length) sources.push({ id: 'official', name: t('Adventure'), chapters: official });
 
   const local = (Array.isArray(localChapters) ? localChapters : []).filter((row) => row?.id);
   if (local.length) {
     const named = local.find((row) => row.campaign);
     const name = named?.campaign
-      || (local.length === 1 ? (local[0].name || 'Campaign') : 'Campaign');
+      || (local.length === 1 ? (local[0].name || t('Campaign')) : t('Campaign'));
     sources.push({
       id: 'local',
       name,
@@ -457,7 +467,7 @@ export function adventureLobbySources(workshopItems, localChapters, current, sea
       ));
     }
   }
-  if (loose.length) sources.push({ id: 'workshop', name: 'Workshop', chapters: loose });
+  if (loose.length) sources.push({ id: 'workshop', name: t('Workshop'), chapters: loose });
 
   const cur = String(current || '');
   if (cur && !sources.some((src) => src.chapters.some((ch) => ch.id === cur))) {
@@ -535,7 +545,7 @@ export function customMapSelectOptions(workshopItems, current, localMaps, modeId
     const named = cleanMapName(currentName);
     extra.unshift({
       id: cur,
-      name: named || (cur === 'session' ? 'Custom map' : isWorkshopRef(cur) ? 'Workshop map' : 'Custom map'),
+      name: named || t(cur === 'session' ? 'Custom map' : isWorkshopRef(cur) ? 'Workshop map' : 'Custom map'),
       placeholder: !named,
     });
   }
@@ -739,6 +749,7 @@ export function setupLobbyUi({
     const matchOverOn = Boolean(matchOverEl) && !matchOverEl.hidden;
     const splashUp = Boolean(document.getElementById('boot-splash'));
     const sig = [
+      getActiveLocale(),
       live, active, open, lists,
       state?.phase, state?.playerCount, state?.countdownEndsAt,
       Boolean(matchLobby.lockstepStalled?.()),
@@ -778,7 +789,10 @@ export function setupLobbyUi({
       ui.el.classList.toggle('is-dimmed', busy);
       const open = ui.toggle?.getAttribute('aria-expanded') === 'true';
       setHidden(ui.body, !open);
-      if (ui.create) ui.create.disabled = busy;
+      if (ui.create) {
+        ui.create.disabled = busy;
+        ui.create.textContent = formatCreateLobbyLabel(mode);
+      }
       if (open && !busy) syncTypeLobbyList(ui.list, ui.empty, gameLobby.listLobbies(mode));
       else if (ui.list && !open) ui.list.replaceChildren();
       ui.el.classList.toggle('is-match-type', Boolean(state && state.mode === mode));
@@ -789,7 +803,7 @@ export function setupLobbyUi({
     const waiterIds = stalled ? (matchLobby.lockstepWaiters?.() ?? []) : [];
     const laggingIds = new Set(waiterIds.map((id) => id | 0));
     const stallTitle = formatLockstepStallTitle(namesForLockstepWaiters(state?.seats, waiterIds))
-      || 'Waiting for players…';
+      || t('Waiting for players…');
     const ranked = Boolean(state?.ranked);
     const showOverlay = splashUp
       ? false
@@ -808,12 +822,12 @@ export function setupLobbyUi({
     setHidden(sidebar, !active || cardOpen);
     setHidden(overlay, !showOverlay);
     setHidden(overlayPanel, !active && !scoreOnly);
-    if (scoreOnly) setText(panelLeave, 'Play again');
+    if (scoreOnly) setText(panelLeave, t('Play again'));
     setHidden(panelLeave, false);
     if (overlayMin) {
       const compact = Boolean(overlay?.classList.contains('is-parked'));
       overlayMin.textContent = compact ? '+' : '−';
-      overlayMin.setAttribute('aria-label', compact ? 'Expand lobby' : 'Minimize lobby');
+      overlayMin.setAttribute('aria-label', compact ? t('Expand lobby') : t('Minimize lobby'));
     }
     if (overlayOpening) {
       onCloseMenu?.();
@@ -838,7 +852,10 @@ export function setupLobbyUi({
     setText(sideMeta, status.meta);
     setText(panelTitle, inPlay && stalled
       ? stallTitle
-      : `${mode?.name ?? 'Lobby'} - ${state.hosting ? 'host' : status.title}`);
+      : t('{mode} - {status}', {
+        mode: t(mode?.name ?? 'Lobby'),
+        status: state.hosting ? t('host') : status.title,
+      }));
     const hostMoves = state.hosting && (state.phase === 'waiting' || state.phase === 'countdown');
     const hostAuto = hostMoves && !ranked && Boolean(mode?.allowAi);
     const followUserId = getFollowUser?.() ?? null;
@@ -855,11 +872,11 @@ export function setupLobbyUi({
     setHidden(panelReady, state.hosting || state.watching);
     if (sideReady) {
       sideReady.disabled = state.phase === 'starting' || inPlay;
-      setText(sideReady, mySeat?.ready ? 'Unready' : 'Ready');
+      setText(sideReady, mySeat?.ready ? t('Unready') : t('Ready'));
     }
     if (panelReady) {
       panelReady.disabled = state.phase === 'starting' || inPlay;
-      setText(panelReady, mySeat?.ready ? 'Unready' : 'Ready');
+      setText(panelReady, mySeat?.ready ? t('Unready') : t('Ready'));
     }
 
     setHidden(sideStart, ranked || !state.hosting || inPlay);
@@ -872,12 +889,12 @@ export function setupLobbyUi({
       panelStart.disabled = !canClickStart;
       setText(panelStart, startLabel);
     }
-    if (sideLeave) setText(sideLeave, ranked && !state.watching ? 'Forfeit' : 'Leave lobby');
+    if (sideLeave) setText(sideLeave, ranked && !state.watching ? t('Forfeit') : t('Leave lobby'));
     const canConcede = inPlay && !ranked && !state.watching && !matchLobby.hasForfeited?.();
     setHidden(sideConcede, !canConcede);
     setHidden(panelConcede, !canConcede);
     if (canConcede) {
-      const label = state.mode === 'adventure' ? 'Surrender' : 'Forfeit';
+      const label = state.mode === 'adventure' ? t('Surrender') : t('Forfeit');
       setText(sideConcede, label);
       setText(panelConcede, label);
     }
@@ -885,19 +902,19 @@ export function setupLobbyUi({
     const note = inPlay && stalled
       ? stallTitle
       : inPlay
-      ? 'Match running.'
+      ? t('Match running.')
       : state.phase === 'countdown' || state.phase === 'starting'
         ? formatCountdown(quietMs)
         : matchOverOn
-          ? (state.hosting ? 'Ready up to play again.' : 'Ready up for another round.')
-          : (state.hosting ? 'Ready up, then start.' : 'Waiting for host.');
+          ? (state.hosting ? t('Ready up to play again.') : t('Ready up for another round.'))
+          : (state.hosting ? t('Ready up, then start.') : t('Waiting for host.'));
     setText(panelNote, ranked && matchOverOn ? '' : note);
-    if (panelLeave) setText(panelLeave, ranked && matchOverOn ? 'Done' : 'Leave');
+    if (panelLeave) setText(panelLeave, ranked && matchOverOn ? t('Done') : t('Leave'));
 
     const hostControls = state.hosting && state.phase === 'waiting';
     if (mode?.hasChapter || mode?.customMap) pullWorkshopChapters();
     if (mode?.customMap) pullOfficialHouseMaps();
-    fillSelect(fieldSelect, FIELD_SIZES, state.settings.fieldSize);
+    fillSelect(fieldSelect, FIELD_SIZES, state.settings.fieldSize, (size) => t(size));
     adventureSources = mode?.hasChapter
       ? adventureLobbySources(workshopItems, localChapters, state.settings.chapter)
       : [];
@@ -927,7 +944,7 @@ export function setupLobbyUi({
     }
     fillSelect(
       mapSelect,
-      [{ id: '', name: 'Auto' }, ...mapOptions],
+      [{ id: '', name: t('Auto') }, ...mapOptions],
       state.settings.chapter || '',
     );
     const chapterId = state.settings.chapter || '';
@@ -1178,6 +1195,11 @@ export function setupLobbyUi({
   });
 
   setDrawerOpen('adventure', true);
+  const unsubLocale = onLocaleChange(() => {
+    if (!drawersRoot.isConnected) return;
+    lastSig = '';
+    refresh();
+  });
   refresh();
   return {
     refresh,
@@ -1185,5 +1207,6 @@ export function setupLobbyUi({
       overlayParked = Boolean(on);
       refresh();
     },
+    dispose() { unsubLocale(); },
   };
 }

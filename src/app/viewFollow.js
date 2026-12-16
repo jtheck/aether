@@ -5,6 +5,7 @@
 // Replay followers also take tick and speed.
 
 import { sameUserId } from '../lobby/ids.js';
+import { t } from '../i18n/i18n.js';
 
 export const VIEW_TYPE = 'view';
 export const VIEW_MIN_MS = 250;
@@ -292,12 +293,12 @@ export function cameraFollowMode(local, remote) {
 
 /** Seat column: replay viewer, spectator, lockstep stall, host, ready, or waiting. */
 export function rosterStatusLabel(person) {
-  if (person?.lagging) return 'lagging';
-  if (person?.replay) return 'watching replay';
-  if (person?.watching) return 'Watching';
-  if (person?.host) return 'Host';
-  if (person?.ready) return 'Ready';
-  return 'Not ready';
+  if (person?.lagging) return t('lagging');
+  if (person?.replay) return t('watching replay');
+  if (person?.watching) return t('Watching');
+  if (person?.host) return t('Host');
+  if (person?.ready) return t('Ready');
+  return t('Not ready');
 }
 
 /**

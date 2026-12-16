@@ -19,6 +19,8 @@ import {
   spatialCellId,
 } from './spatialGrid.js';
 
+const _cellBounds = { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
+
 /** Stick reach - close enough to whap with a staff. */
 export const MONK_KICK_RADIUS = fx.fromFloat(TILE_SIZE_F * 0.75);
 /** Hostile lob distance (~12 tiles). */
@@ -352,9 +354,13 @@ export function findStickTarget(w, monk) {
     }
   };
 
-  const bounds = queryCellBounds(ox, oy, MONK_KICK_RADIUS, grid);
-  for (let z = bounds.minZ; z <= bounds.maxZ; z++) {
-    for (let x = bounds.minX; x <= bounds.maxX; x++) {
+  queryCellBounds(ox, oy, MONK_KICK_RADIUS, grid, _cellBounds);
+  const minX = _cellBounds.minX;
+  const maxX = _cellBounds.maxX;
+  const minZ = _cellBounds.minZ;
+  const maxZ = _cellBounds.maxZ;
+  for (let z = minZ; z <= maxZ; z++) {
+    for (let x = minX; x <= maxX; x++) {
       let j = grid.head[spatialCellId(x, z, grid)];
       while (j >= 0) {
         consider(j);

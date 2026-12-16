@@ -39,6 +39,13 @@ import { rngRange } from './rng.js';
 import { frostAttackAdvances } from './combatStatus.js';
 
 export const ACQUIRE_PHASES = 5;
+/** Reused query window. Edges are copied to locals before any nested query. */
+const _cellBounds = { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
+const _stand = { x: 0, y: 0 };
+const MELEE_SEEK_PAD = fx.fromFloat(6);
+const squadMateCounts = new Map();
+let squadMateCacheOn = false;
+let squadMateReady = false;
 /** Squared-distance penalty per existing attacker - spreads fire without ignoring nearer threats. */
 const LOAD_SPREAD = fx.mul(fx.fromInt(10), fx.fromInt(10));
 /** Must beat the current target by this much score before switching (anti-thrash). */
@@ -74,16 +81,35 @@ function bashBlockingDoors(w, field) {
     w.targetDoor[i] = di;
     lockAttackFocus(w, i);
     clearEngagement(w, i);
-    const stand = attackDoorStandPointOnField(w, field, i, door);
+    const stand = attackDoorStandPointOnField(w, field, i, door, _stand);
     queuePath(w, i, stand.x, stand.y);
   }
 }
 
 export { kill };
 
+function ensureSquadMateCache(w) {
+  if (squadMateReady) return;
+  squadMateReady = true;
+  squadMateCounts.clear();
+  const ids = w.squadId;
+  if (!ids) return;
+  const n = w.count;
+  for (let i = 0; i < n; i++) {
+    if (!w.alive[i]) continue;
+    const sid = ids[i] | 0;
+    if (sid === 0) continue;
+    squadMateCounts.set(sid, (squadMateCounts.get(sid) | 0) + 1);
+  }
+}
+
 function hasSquadMates(w, i) {
   const sid = w.squadId?.[i] | 0;
   if (sid === 0) return false;
+  if (squadMateCacheOn) {
+    ensureSquadMateCache(w);
+    return squadMateCounts.get(sid) > 1;
+  }
   for (let j = 0; j < w.count; j++) {
     if (j === i || !w.alive[j]) continue;
     if ((w.squadId[j] | 0) === sid) return true;
@@ -114,6 +140,9 @@ function targetScore(w, attacker, target, d2) {
 
 /** Idle / attack-move / attack military: pick a hostile in aggro, preferring lower load. */
 export function acquireTargets(w, field) {
+  squadMateCacheOn = true;
+  squadMateReady = false;
+  let candidates = 0;
   const grid = w.spatial;
   for (let i = 0; i < w.count; i++) {
     if (!w.alive[i]) continue;
@@ -137,7 +166,7 @@ export function acquireTargets(w, field) {
       if (j === (w.leashDrop?.[i] ?? -1)) return;
       if (w.carriedBy?.[j] >= 0) return;
       if (meleeMissesAir(w.type[i], w.type[j])) return;
-      w.metrics.combatCandidates++;
+      candidates++;
       const d2 = fx.dist2(w.px[i], w.py[i], w.px[j], w.py[j]);
       if (d2 > aggro2) return;
       const score = targetScore(w, i, j, d2);
@@ -150,9 +179,13 @@ export function acquireTargets(w, field) {
       }
     };
 
-    const bounds = queryCellBounds(w.px[i], w.py[i], def.aggroRange, grid);
-    for (let z = bounds.minZ; z <= bounds.maxZ; z++) {
-      for (let x = bounds.minX; x <= bounds.maxX; x++) {
+    queryCellBounds(w.px[i], w.py[i], def.aggroRange, grid, _cellBounds);
+    const minX = _cellBounds.minX;
+    const maxX = _cellBounds.maxX;
+    const minZ = _cellBounds.minZ;
+    const maxZ = _cellBounds.maxZ;
+    for (let z = minZ; z <= maxZ; z++) {
+      for (let x = minX; x <= maxX; x++) {
         const cell = spatialCellId(x, z, grid);
         if (grid.overflowOwners || w.owner[i] >= SPATIAL_OWNER_SLOTS) {
           let j = grid.head[cell];
@@ -192,7 +225,7 @@ export function acquireTargets(w, field) {
       w.order[i] = w.ORDER.ATTACK;
       if (freshChase) armChaseLeash(w, i);
       claimEngagement(w, i, best);
-      const stand = attackStandPoint(w, i, best);
+      const stand = attackStandPoint(w, i, best, _stand);
       queuePath(w, i, stand.x, stand.y);
       continue;
     }
@@ -213,7 +246,7 @@ export function acquireTargets(w, field) {
     for (let bi = 0; bi < buildings.length; bi++) {
       const b = buildings[bi];
       if (!isBuildingAlive(b) || !isHostile(w.owner[i], b.owner)) continue;
-      w.metrics.combatCandidates++;
+      candidates++;
       const d2 = fx.dist2(w.px[i], w.py[i], b.x, b.z);
       const reach = def.aggroRange + buildingFootprintHalf(b.type);
       if (d2 > fx.mul(reach, reach)) continue;
@@ -241,9 +274,12 @@ export function acquireTargets(w, field) {
     w.order[i] = w.ORDER.ATTACK;
     if (freshChase) armChaseLeash(w, i);
     clearEngagement(w, i);
-    const stand = attackBuildingStandPointOnField(w, field, i, buildings[bestBi]);
+    const stand = attackBuildingStandPointOnField(w, field, i, buildings[bestBi], _stand);
     queuePath(w, i, stand.x, stand.y);
   }
+  w.metrics.combatCandidates += candidates;
+  squadMateCacheOn = false;
+  squadMateReady = false;
 }
 
 /**
@@ -283,9 +319,13 @@ function endAttack(w, i) {
 
 function forEachNearby(w, x, y, radius, visit) {
   const grid = w.spatial;
-  const bounds = queryCellBounds(x, y, radius, grid);
-  for (let z = bounds.minZ; z <= bounds.maxZ; z++) {
-    for (let cx = bounds.minX; cx <= bounds.maxX; cx++) {
+  queryCellBounds(x, y, radius, grid, _cellBounds);
+  const minX = _cellBounds.minX;
+  const maxX = _cellBounds.maxX;
+  const minZ = _cellBounds.minZ;
+  const maxZ = _cellBounds.maxZ;
+  for (let z = minZ; z <= maxZ; z++) {
+    for (let cx = minX; cx <= maxX; cx++) {
       const cell = spatialCellId(cx, z, grid);
       if (grid.overflowOwners) {
         let j = grid.head[cell];
@@ -331,7 +371,7 @@ function nearestHostileWithin(w, i, radius, minRange) {
 function nearestHostileInWeaponRange(w, i, def) {
   const mr = unitMeleeRange(def);
   if (mr > 0) {
-    const close = nearestHostileWithin(w, i, mr + fx.fromFloat(6), 0);
+    const close = nearestHostileWithin(w, i, mr + MELEE_SEEK_PAD, 0);
     if (close >= 0) return close;
   }
   return nearestHostileWithin(w, i, def.attackRange, def.minRange);

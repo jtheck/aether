@@ -2,8 +2,7 @@
 // Authoritative sim store; render sustains FX from dirty publish patches.
 
 import * as fx from './fixed.js';
-import { applyDamage } from './damage.js';
-import { unitImmuneToFire } from './unitTypes.js';
+import { applyFireDamage } from './damage.js';
 import { isHostile } from './teams.js';
 import {
   queryCellBounds,
@@ -11,6 +10,8 @@ import {
   spatialCellId,
 } from './spatialGrid.js';
 import { capacityFor } from './capacity.js';
+
+const _cellBounds = { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
 
 /** Initial pool size; grows by powers of two when exhausted. */
 export const FIRE_ZONE_INITIAL_CAPACITY = 256;
@@ -151,13 +152,17 @@ function damageUnitsInZone(w, slot) {
   const source = store.source[slot];
   const baseDamage = store.damage[slot];
   const friendlyMulQ8 = store.friendlyMulQ8[slot];
-  const bounds = queryCellBounds(cx, cy, radius, grid);
+  queryCellBounds(cx, cy, radius, grid, _cellBounds);
+  const minX = _cellBounds.minX;
+  const maxX = _cellBounds.maxX;
+  const minZ = _cellBounds.minZ;
+  const maxZ = _cellBounds.maxZ;
 
-  for (let z = bounds.minZ; z <= bounds.maxZ; z++) {
-    for (let x = bounds.minX; x <= bounds.maxX; x++) {
+  for (let z = minZ; z <= maxZ; z++) {
+    for (let x = minX; x <= maxX; x++) {
       let i = grid.head[spatialCellId(x, z, grid)];
       while (i >= 0) {
-        if (w.alive[i] && !unitImmuneToFire(w.type[i]) && fx.dist2(cx, cy, w.px[i], w.py[i]) <= radius2) {
+        if (w.alive[i] && fx.dist2(cx, cy, w.px[i], w.py[i]) <= radius2) {
           let dmg = baseDamage;
           if (!isHostile(owner, w.owner[i])) {
             if (friendlyMulQ8 <= 0) {
@@ -166,7 +171,7 @@ function damageUnitsInZone(w, slot) {
             }
             dmg = Math.max(1, Math.round((baseDamage * friendlyMulQ8) / 256));
           }
-          applyDamage(w, i, dmg, source);
+          applyFireDamage(w, i, dmg, source);
         }
         i = grid.next[i];
       }

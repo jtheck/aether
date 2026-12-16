@@ -38,6 +38,7 @@ export const LOS_PATH_BUDGET_MAX = 1024;
 export const ASTAR_PATH_BUDGET = 4;
 /** Soft ceiling when auto-scaling A* for mass move backlogs. */
 export const ASTAR_PATH_BUDGET_MAX = 128;
+const STUCK_MOVE2 = fx.fromFloat(0.01);
 
 /** Waypoint accept: same tile OR within half a tile (v1 TILE²×0.25). */
 const WAYPOINT_RADIUS_SQ = fx.mul(fx.mul(TILE, TILE), fx.fromFloat(0.25));
@@ -97,8 +98,17 @@ export function attackInRange(w, i) {
 }
 
 /** Stand just inside attack range of a target - avoids dog-piling on its center. */
-export function attackStandPoint(w, i, target) {
-  return engagementPoint(w, i, target);
+export function attackStandPoint(w, i, target, out = null) {
+  return engagementPoint(w, i, target, out);
+}
+
+const _stand = { x: 0, y: 0 };
+
+function pointAt(out, x, y) {
+  if (!out) return { x, y };
+  out.x = x;
+  out.y = y;
+  return out;
 }
 
 /**
@@ -126,9 +136,12 @@ export function pathStyleOf(w, i) {
   return w.pathSlowAware?.[i] | 0;
 }
 
+const PATH_OPTS_SLOW = { slowAware: true };
+const PATH_OPTS_TREE = { treeSeek: true };
+
 function findPathOptsForStyle(style) {
-  if (style === PATH_STYLE.SLOW_AWARE) return { slowAware: true };
-  if (style === PATH_STYLE.TREE_SEEK) return { treeSeek: true };
+  if (style === PATH_STYLE.SLOW_AWARE) return PATH_OPTS_SLOW;
+  if (style === PATH_STYLE.TREE_SEEK) return PATH_OPTS_TREE;
   return null;
 }
 
@@ -195,14 +208,6 @@ export function planPath(w, field, i, destX, destY, forceAstar = false) {
   clearPath(w, i);
 }
 
-function countPathRequests(w, requestType) {
-  let n = 0;
-  for (let i = 0; i < w.count; i++) {
-    if (w.alive[i] && w.pathRequest[i] === requestType) n++;
-  }
-  return n;
-}
-
 /**
  * Spread path work across ticks so mass move orders don't spike CPU.
  * When limits are omitted, LOS drains at up to LOS_PATH_BUDGET_MAX per tick
@@ -211,11 +216,19 @@ function countPathRequests(w, requestType) {
  * Pass explicit `{ losLimit, astarLimit }` to pin hard caps (tests / determinism).
  */
 export function planPathBudget(w, field, opts = {}) {
-  const pendingLos = opts.losLimit == null ? countPathRequests(w, PATH_REQUEST.LOS) : 0;
+  let pendingLos = 0;
+  let pendingAstar = 0;
+  if (opts.losLimit == null || opts.astarLimit == null) {
+    for (let i = 0; i < w.count; i++) {
+      if (!w.alive[i]) continue;
+      const req = w.pathRequest[i];
+      if (req === PATH_REQUEST.LOS) pendingLos++;
+      else if (req === PATH_REQUEST.ASTAR) pendingAstar++;
+    }
+  }
   // Flat cap - do not decay with pending/2. That dribbled the last half of a
   // mass order over extra ticks and read as stop-and-go on the stress ring.
   const losLimit = opts.losLimit ?? Math.min(LOS_PATH_BUDGET_MAX, pendingLos);
-  const pendingAstar = opts.astarLimit == null ? countPathRequests(w, PATH_REQUEST.ASTAR) : 0;
   const astarLimit = opts.astarLimit ?? Math.min(
     ASTAR_PATH_BUDGET_MAX,
     Math.max(ASTAR_PATH_BUDGET, Math.ceil(pendingAstar / 2)),
@@ -263,7 +276,7 @@ function processPathRequests(w, field, requestType, limit, cursor) {
 function refreshAttackDestination(w, i) {
   if (w.order[i] !== ORDER.ATTACK) return;
   if (w.targetEntity[i] >= 0 && w.alive[w.targetEntity[i]]) {
-    const stand = attackStandPoint(w, i, w.targetEntity[i]);
+    const stand = attackStandPoint(w, i, w.targetEntity[i], _stand);
     w.navDestX[i] = stand.x;
     w.navDestY[i] = stand.y;
     return;
@@ -271,7 +284,7 @@ function refreshAttackDestination(w, i) {
   const di = w.targetDoor?.[i] ?? -1;
   const door = di >= 0 ? w.doors?.[di] : null;
   if (isDoorAlive(door)) {
-    const stand = attackDoorStandPoint(w, i, door);
+    const stand = attackDoorStandPoint(w, i, door, _stand);
     w.navDestX[i] = stand.x;
     w.navDestY[i] = stand.y;
     return;
@@ -279,7 +292,7 @@ function refreshAttackDestination(w, i) {
   const bi = w.targetBuilding?.[i] ?? -1;
   const b = liveBuilding(w, bi);
   if (!b) return;
-  const stand = attackBuildingStandPoint(w, i, b);
+  const stand = attackBuildingStandPoint(w, i, b, _stand);
   w.navDestX[i] = stand.x;
   w.navDestY[i] = stand.y;
 }
@@ -354,7 +367,7 @@ function nextPathRequest(w, i) {
 }
 
 /** Current movement goal - waypoint or final destination. Returns { x, y } fixed. */
-export function movementGoal(w, field, i) {
+export function movementGoal(w, field, i, out = null) {
   if (w.order[i] === ORDER.ATTACK && w.targetEntity[i] >= 0) {
     const t = w.targetEntity[i];
     if (w.alive[t]) {
@@ -362,7 +375,7 @@ export function movementGoal(w, field, i) {
         clearPath(w, i);
         return null;
       }
-      const stand = attackStandPoint(w, i, t);
+      const stand = attackStandPoint(w, i, t, _stand);
       w.navDestX[i] = stand.x;
       w.navDestY[i] = stand.y;
       if (w.navWpCount[i] === 0 && w.pathRequest[i] === PATH_REQUEST.NONE) {
@@ -376,7 +389,7 @@ export function movementGoal(w, field, i) {
         clearPath(w, i);
         return null;
       }
-      const stand = attackDoorStandPoint(w, i, door);
+      const stand = attackDoorStandPoint(w, i, door, _stand);
       w.navDestX[i] = stand.x;
       w.navDestY[i] = stand.y;
       if (w.navWpCount[i] === 0 && w.pathRequest[i] === PATH_REQUEST.NONE) {
@@ -390,7 +403,7 @@ export function movementGoal(w, field, i) {
         clearPath(w, i);
         return null;
       }
-      const stand = attackBuildingStandPoint(w, i, b);
+      const stand = attackBuildingStandPoint(w, i, b, _stand);
       w.navDestX[i] = stand.x;
       w.navDestY[i] = stand.y;
       if (w.navWpCount[i] === 0 && w.pathRequest[i] === PATH_REQUEST.NONE) {
@@ -405,13 +418,13 @@ export function movementGoal(w, field, i) {
     // while LOS→A* drains. Wall-slide blocks water/walls; A* corrects the route
     // when it lands. (LOS-only provisional used to zero vel on blocked clicks.)
     if (w.pathRequest[i] !== PATH_REQUEST.NONE && needsPath(w, i)) {
-      return { x: w.navDestX[i], y: w.navDestY[i] };
+      return pointAt(out, w.navDestX[i], w.navDestY[i]);
     }
     return null;
   }
   const idx = w.navWpIndex[i];
   const base = wpBase(i) + idx;
-  return { x: w.navWx[base], y: w.navWy[base] };
+  return pointAt(out, w.navWx[base], w.navWy[base]);
 }
 
 export function advanceWaypoint(w, i) {
@@ -429,7 +442,7 @@ export function checkStuck(w, field, i) {
   const dx = w.px[i] - w.lastPx[i];
   const dy = w.py[i] - w.lastPy[i];
   const moved2 = fx.mul(dx, dx) + fx.mul(dy, dy);
-  if (moved2 < fx.fromFloat(0.01)) {
+  if (moved2 < STUCK_MOVE2) {
     w.stuckTicks[i]++;
   } else {
     w.stuckTicks[i] = 0;

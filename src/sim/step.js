@@ -34,7 +34,7 @@ import {
   wpBase,
   MAX_REPATHS,
 } from './path.js';
-import { getUnitDef, UNIT_DEFS, UNIT, pairSeparationDist, unitSteer, unitAccel, unitDecel, unitSlowMul, isFlyer } from './unitTypes.js';
+import { UNIT_DEFS, UNIT, pairSeparationDist, unitSteer, unitAccel, unitDecel, unitSlowMul, isFlyer } from './unitTypes.js';
 import { ORDER } from './world.js';
 import { continueRallyHop, tickBuildingMorphs } from './buildings.js';
 import { worldToTile, worldToTileZ, isPassable, isSlowTile } from './field.js';
@@ -106,10 +106,28 @@ const SEP_SLACK = fx.fromFloat(0.28);
 const STEER_BY_TYPE = new Int32Array(UNIT_DEFS.length);
 const ACCEL_BY_TYPE = new Int32Array(UNIT_DEFS.length);
 const DECEL_BY_TYPE = new Int32Array(UNIT_DEFS.length);
+const SLOW_MUL_BY_TYPE = new Int32Array(UNIT_DEFS.length);
+const FLYER_BY_TYPE = new Uint8Array(UNIT_DEFS.length);
 for (let t = 0; t < UNIT_DEFS.length; t++) {
   STEER_BY_TYPE[t] = fx.fromFloat(unitSteer(t));
   ACCEL_BY_TYPE[t] = fx.fromFloat(unitAccel(t));
   DECEL_BY_TYPE[t] = fx.fromFloat(unitDecel(t));
+  SLOW_MUL_BY_TYPE[t] = unitSlowMul(t);
+  FLYER_BY_TYPE[t] = isFlyer(t) ? 1 : 0;
+}
+const ALIGN_SPEED_FLOOR = fx.fromFloat(0.30);
+const STOP_TWO = fx.fromFloat(2);
+const COLLINEAR_DY = fx.fromFloat(0.08);
+const moveGoal = { x: 0, y: 0 };
+
+function typeFlyer(typeId) {
+  return FLYER_BY_TYPE[typeId] === 1;
+}
+
+function typeSlowMul(typeId) {
+  return typeId >= 0 && typeId < SLOW_MUL_BY_TYPE.length
+    ? SLOW_MUL_BY_TYPE[typeId]
+    : SLOW_MUL_BY_TYPE[0];
 }
 /** Ignore leftover face below this when blending. */
 const STEER_MIN_PREV = fx.fromFloat(0.02);
@@ -326,7 +344,7 @@ function movementSystem(w, field) {
       continue;
     }
 
-    let goal = movementGoal(w, field, i);
+    let goal = movementGoal(w, field, i, moveGoal);
     if (!goal) {
       w.vx[i] = 0;
       w.vy[i] = 0;
@@ -338,15 +356,18 @@ function movementSystem(w, field) {
     // refresh the active waypoint if one remains.
     if (w.navWpCount[i] > 0) {
       const base = wpBase(i) + w.navWpIndex[i];
-      goal = { x: w.navWx[base], y: w.navWy[base] };
+      goal.x = w.navWx[base];
+      goal.y = w.navWy[base];
     } else if (w.pathRequest[i]) {
-      goal = { x: w.navDestX[i], y: w.navDestY[i] };
+      goal.x = w.navDestX[i];
+      goal.y = w.navDestY[i];
     }
 
     if (waypointReached(w, i)) {
       if (advanceWaypoint(w, i)) {
         const base = wpBase(i) + w.navWpIndex[i];
-        goal = { x: w.navWx[base], y: w.navWy[base] };
+        goal.x = w.navWx[base];
+        goal.y = w.navWy[base];
       } else {
         // Path exhausted - repath or seek final dest (do not go IDLE early).
         onPathExhausted(w, field, i);
@@ -386,7 +407,8 @@ function movementSystem(w, field) {
           }
           // Repath pending - keep sliding toward dest (no hard stop / stutter).
           if (w.pathRequest[i]) {
-            goal = { x: w.navDestX[i], y: w.navDestY[i] };
+            goal.x = w.navDestX[i];
+            goal.y = w.navDestY[i];
           } else {
             w.vx[i] = 0;
             w.vy[i] = 0;
@@ -394,7 +416,8 @@ function movementSystem(w, field) {
           }
         } else {
           const base = wpBase(i) + w.navWpIndex[i];
-          goal = { x: w.navWx[base], y: w.navWy[base] };
+          goal.x = w.navWx[base];
+          goal.y = w.navWy[base];
         }
       }
     }
@@ -412,8 +435,8 @@ function movementSystem(w, field) {
     const currentTz = worldToTileZ(w.py[i]);
     let speed = w.speed[i];
     // Trees / mud only snag ground units.
-    if (!isFlyer(w.type[i]) && isSlowTile(field, currentTx, currentTz)) {
-      speed = fx.mul(speed, unitSlowMul(w.type[i]));
+    if (!typeFlyer(w.type[i]) && isSlowTile(field, currentTx, currentTz)) {
+      speed = fx.mul(speed, typeSlowMul(w.type[i]));
     }
     if (w.distractCd[i] > 0) speed = fx.mul(speed, DISTRACT_MOVE_MUL);
     if (w.frostTicks?.[i] > 0) speed = fx.mul(speed, FROST_MOVE_MUL);
@@ -466,17 +489,17 @@ function movementSystem(w, field) {
     // Ground vehicles: pivot + coast when badly aimed (no reverse rocket).
     // Flyers: never lock - keep drifting on the steered nose (wide floaty arcs).
     // Old flyer lock coasted on *old* vx while face turned, then snapped.
-    if (!isFlyer(typeId) && align < TURN_PLACE_DOT) {
+    if (!typeFlyer(typeId) && align < TURN_PLACE_DOT) {
       coastBrake(w, field, i);
       continue;
     }
 
     let targetSpeed;
-    if (isFlyer(typeId)) {
+    if (typeFlyer(typeId)) {
       // align −1..1 → 0..1; floor so a 180° order still banks instead of stalling.
       // (Fixed add is plain + - there is no fx.add.)
       let alignSpeed = fx.mul(align + fx.ONE, fx.HALF);
-      if (alignSpeed < fx.fromFloat(0.30)) alignSpeed = fx.fromFloat(0.30);
+      if (alignSpeed < ALIGN_SPEED_FLOOR) alignSpeed = ALIGN_SPEED_FLOOR;
       targetSpeed = fx.mul(speed, alignSpeed);
     } else {
       // Alignment gates top speed (1 at aligned, 0 at TURN_PLACE_DOT).
@@ -493,7 +516,7 @@ function movementSystem(w, field) {
     const onFinalLeg =
       w.navWpCount[i] === 0 || w.navWpIndex[i] + 1 >= w.navWpCount[i];
     if (onFinalLeg) {
-      const stopCap = fx.sqrt(fx.mul(fx.mul(fx.fromFloat(2), decel), dist));
+      const stopCap = fx.sqrt(fx.mul(fx.mul(STOP_TWO, decel), dist));
       if (stopCap < targetSpeed) targetSpeed = stopCap;
     }
     if (dist < targetSpeed) targetSpeed = dist;
@@ -558,7 +581,7 @@ function applyMoveWithSlide(w, field, i, mx, my) {
   const newY = oldY + my;
 
   // Air units ignore ground impassability.
-  if (isFlyer(w.type[i])) {
+  if (typeFlyer(w.type[i])) {
     w.px[i] = newX;
     w.py[i] = newY;
     w.vx[i] = mx;
@@ -626,6 +649,7 @@ function isAvoidanceUnit(w, i) {
 }
 
 function movingAvoidanceSystem(w, field) {
+  let pairs = 0;
   if (w.count < GRID_SEP_THRESHOLD) {
     for (let i = 0; i < w.count; i++) {
       if (!isAvoidanceUnit(w, i)) continue;
@@ -634,10 +658,11 @@ function movingAvoidanceSystem(w, field) {
         // Need at least one mover - pure standers are separationSystem's job.
         if (!isMovingUnit(w, i) && !isMovingUnit(w, j)) continue;
         if (isRepairPair(w, i, j)) continue;
-        w.metrics.movingAvoidancePairs++;
+        pairs++;
         applyMovingAvoidance(w, field, i, j);
       }
     }
+    w.metrics.movingAvoidancePairs += pairs;
     return;
   }
 
@@ -652,7 +677,7 @@ function movingAvoidanceSystem(w, field) {
           if (w.owner[i] !== w.owner[j]) continue;
           if (!isMovingUnit(w, i) && !isMovingUnit(w, j)) continue;
           if (isRepairPair(w, i, j)) continue;
-          w.metrics.movingAvoidancePairs++;
+          pairs++;
           applyMovingAvoidance(w, field, i, j);
         }
       }
@@ -666,13 +691,14 @@ function movingAvoidanceSystem(w, field) {
             if (w.owner[i] !== w.owner[j]) continue;
             if (!isMovingUnit(w, i) && !isMovingUnit(w, j)) continue;
             if (isRepairPair(w, i, j)) continue;
-            w.metrics.movingAvoidancePairs++;
+            pairs++;
             applyMovingAvoidance(w, field, i, j);
           }
         }
       }
     }
   }
+  w.metrics.movingAvoidancePairs += pairs;
 }
 
 function applyMovingAvoidance(w, field, i, j) {
@@ -708,6 +734,7 @@ function separationSystem(w, field) {
 }
 
 function gridSeparation(w, field) {
+  let pairs = 0;
   const grid = w.spatial;
   rebuildSpatialGrid(grid, w, canSeparate, false);
   for (let z = 0; z < grid.rows; z++) {
@@ -716,7 +743,7 @@ function gridSeparation(w, field) {
       if (cell % SEP_PHASES !== w.tick % SEP_PHASES) continue;
       for (let i = grid.head[cell]; i >= 0; i = grid.next[i]) {
         for (let j = grid.next[i]; j >= 0; j = grid.next[j]) {
-          w.metrics.separationPairs++;
+          pairs++;
           if (isAttackPair(w, i, j) || isRepairPair(w, i, j)) continue;
           applySeparation(w, field, i, j);
         }
@@ -736,7 +763,7 @@ function gridSeparation(w, field) {
         if (grid.head[other] < 0) continue;
         for (let i = grid.head[cell]; i >= 0; i = grid.next[i]) {
           for (let j = grid.head[other]; j >= 0; j = grid.next[j]) {
-            w.metrics.separationPairs++;
+            pairs++;
             if (isAttackPair(w, i, j) || isRepairPair(w, i, j)) continue;
             applySeparation(w, field, i, j);
           }
@@ -744,6 +771,7 @@ function gridSeparation(w, field) {
       }
     }
   }
+  w.metrics.separationPairs += pairs;
 }
 
 /**
@@ -759,7 +787,7 @@ function canSeparate(w, i) {
 
 /** Air and ground don't shove each other - dirigibles aren't in the infantry pile. */
 function sameSepLayer(w, i, j) {
-  return isFlyer(w.type[i]) === isFlyer(w.type[j]);
+  return typeFlyer(w.type[i]) === typeFlyer(w.type[j]);
 }
 
 function applySeparation(w, field, i, j) {
@@ -799,7 +827,7 @@ function applyPairPush(w, field, i, j, strength, asymmetric, slack = SEP_SLACK, 
     else if (axis === 2) { dx = 0; dy = fx.ONE; }
     else { dx = 0; dy = -fx.ONE; }
     dist2 = fx.ONE;
-  } else if (fx.abs(dy) < fx.fromFloat(0.08) && dist2 < SEP_MIN_DIST_SQ[typePair]) {
+  } else if (fx.abs(dy) < COLLINEAR_DY && dist2 < SEP_MIN_DIST_SQ[typePair]) {
     // March columns are nearly collinear - add a stable lateral bias so the
     // pack can bloom into 2D instead of accordioning on one axis.
     dy = ((i * 31 + j * 17) & 1) ? fx.ONE : -fx.ONE;
@@ -840,7 +868,7 @@ function applyPairPush(w, field, i, j, strength, asymmetric, slack = SEP_SLACK, 
 }
 
 function revertIfBlocked(w, field, i, undoX, undoY) {
-  if (isFlyer(w.type[i])) return;
+  if (typeFlyer(w.type[i])) return;
   if (!isPassable(field, worldToTile(w.px[i]), worldToTileZ(w.py[i]))) {
     w.px[i] += undoX;
     w.py[i] += undoY;

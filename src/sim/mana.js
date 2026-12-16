@@ -7,6 +7,8 @@ import { queryCellBounds, spatialCellId } from './spatialGrid.js';
 import { isAlly } from './teams.js';
 import { getUnitDef, UNIT } from './unitTypes.js';
 
+const _cellBounds = { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
+
 /** One ready spell. */
 export const MANA_CHARGE = 100;
 /** Spells a caster can keep banked. */
@@ -80,9 +82,13 @@ function markSpiritNearMycos(w) {
   for (let i = 0; i < n; i++) {
     if (!w.alive[i] || w.type[i] !== UNIT.MYCO) continue;
     const owner = w.owner[i];
-    const bounds = queryCellBounds(w.px[i], w.py[i], radius, grid);
-    for (let z = bounds.minZ; z <= bounds.maxZ; z++) {
-      for (let x = bounds.minX; x <= bounds.maxX; x++) {
+    queryCellBounds(w.px[i], w.py[i], radius, grid, _cellBounds);
+    const minX = _cellBounds.minX;
+    const maxX = _cellBounds.maxX;
+    const minZ = _cellBounds.minZ;
+    const maxZ = _cellBounds.maxZ;
+    for (let z = minZ; z <= maxZ; z++) {
+      for (let x = minX; x <= maxX; x++) {
         let j = grid.head[spatialCellId(x, z, grid)];
         while (j >= 0) {
           const next = grid.next[j];

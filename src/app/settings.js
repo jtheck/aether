@@ -15,6 +15,8 @@ import {
 const SHADOW_KEY = 'shadowMode';
 const FX_KEY = 'fxMode';
 const AA_KEY = 'aaLevel';
+const EDGE_SCROLL_KEY = 'edgeScroll';
+const LOCALE_KEY = 'locale';
 const VOLUME_KEY = 'volumeLevel';
 const VOLUME_BEFORE_MUTE_KEY = 'volumeBeforeMute';
 const NAME_KEY = 'playerName';
@@ -109,6 +111,8 @@ export const DEFAULT_FX_MODE = 3;
  * positive stored value is on so a browser that used FXAA / 2× / 4× stays on.
  */
 export const DEFAULT_AA_ENABLED = true;
+/** Screen-edge pan. Missing storage stays on. */
+export const DEFAULT_EDGE_SCROLL = true;
 export const MSAA_SAMPLES_OFF = 1;
 export const MSAA_SAMPLES_ON = 4;
 
@@ -263,6 +267,32 @@ export function getAaEnabled() {
 export function setAaEnabled(on) {
   const next = !!on;
   write(AA_KEY, next ? String(MSAA_SAMPLES_ON) : '0');
+  return next;
+}
+
+export function getEdgeScroll() {
+  const raw = read(EDGE_SCROLL_KEY);
+  if (raw == null) return DEFAULT_EDGE_SCROLL;
+  return raw !== '0';
+}
+
+export function setEdgeScroll(on) {
+  const next = !!on;
+  write(EDGE_SCROLL_KEY, next ? '1' : '0');
+  return next;
+}
+
+/** Saved Steam language code, such as `english` or `schinese`. Empty when unset. */
+export function getLocaleSetting() {
+  const raw = String(read(LOCALE_KEY) ?? '').trim();
+  if (!/^[a-z]{2,16}(?:-[a-z0-9]{1,8}){0,3}$/i.test(raw)) return '';
+  return raw;
+}
+
+export function setLocaleSetting(id) {
+  const next = String(id ?? '').trim();
+  if (!/^[a-z]{2,16}(?:-[a-z0-9]{1,8}){0,3}$/i.test(next)) return '';
+  write(LOCALE_KEY, next);
   return next;
 }
 

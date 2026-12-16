@@ -46,7 +46,7 @@ const ENTITY_U8 = [
   'rallyHopCount', 'rallyHop1Order', 'rallyHop2Order',
   'stuckTicks', 'repathCount', 'lobTrail', 'type', 'owner', 'alive', 'carriedKind',
   'gatherDefensive', 'gatherAct', 'manualHold', 'attackFocus', 'named', 'leashActive', 'transportWait',
-  'kills',
+  'kills', 'fireTakenAcc',
 ];
 
 /**
@@ -187,6 +187,7 @@ export function importWorldCheckpoint(w, field, checkpoint) {
   if (!ent.arrays.locustAcc && w.locustAcc) w.locustAcc.fill(0);
   if (!ent.arrays.locustHops && w.locustHops) w.locustHops.fill(0);
   if (!ent.arrays.locustSource && w.locustSource) w.locustSource.fill(-1);
+  if (!ent.arrays.fireTakenAcc && w.fireTakenAcc) w.fireTakenAcc.fill(0);
   if (!ent.arrays.mana && w.mana) {
     for (let i = 0; i < n; i++) {
       w.mana[i] = w.alive[i] && isManaCaster(w.type[i]) ? MANA_MAX : 0;

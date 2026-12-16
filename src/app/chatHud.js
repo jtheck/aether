@@ -14,6 +14,7 @@
 //   { active: boolean, send: (text) => boolean, log: () => Array }
 
 import { CHAT_MAX_LEN } from '../lobby/chat.js';
+import { onLocaleChange, t } from '../i18n/i18n.js';
 
 /** How long a line stays fully visible before it starts fading. */
 export const CHAT_LINE_HOLD_MS = 9000;
@@ -154,8 +155,8 @@ export function setupChatHud({ resolveChat, getUserId } = {}) {
   const toggle = document.createElement('button');
   toggle.type = 'button';
   toggle.className = 'chat-btn chat-toggle';
-  toggle.textContent = 'Chat';
-  toggle.setAttribute('aria-label', 'Open chat');
+  toggle.textContent = t('Chat');
+  toggle.setAttribute('aria-label', t('Open chat'));
 
   const composer = document.createElement('div');
   composer.className = 'chat-composer';
@@ -163,14 +164,14 @@ export function setupChatHud({ resolveChat, getUserId } = {}) {
   input.className = 'chat-input';
   input.type = 'text';
   input.maxLength = CHAT_MAX_LEN;
-  input.placeholder = 'Message…';
-  input.setAttribute('aria-label', 'Chat message');
+  input.placeholder = t('Message…');
+  input.setAttribute('aria-label', t('Chat message'));
   input.enterKeyHint = 'send';
   const sendBtn = document.createElement('button');
   sendBtn.type = 'button';
   sendBtn.className = 'chat-btn chat-send';
-  sendBtn.textContent = 'Send';
-  sendBtn.setAttribute('aria-label', 'Send chat message');
+  sendBtn.textContent = t('Send');
+  sendBtn.setAttribute('aria-label', t('Send chat message'));
   composer.append(input, sendBtn);
 
   const slot = document.createElement('div');
@@ -309,7 +310,7 @@ export function setupChatHud({ resolveChat, getUserId } = {}) {
       if (!msg.narration) {
         const name = document.createElement('span');
         name.className = 'chat-name';
-        name.textContent = `${msg.name || 'Player'}:`;
+        name.textContent = t('{name}:', { name: msg.name || t('Player') });
         if (msg.color && !msg.watching) name.style.color = msg.color;
         row.append(name);
       }
@@ -418,6 +419,18 @@ export function setupChatHud({ resolveChat, getUserId } = {}) {
     setOpen(true);
   });
 
+  function paintChrome() {
+    toggle.textContent = t('Chat');
+    toggle.setAttribute('aria-label', t('Open chat'));
+    input.placeholder = t('Message…');
+    input.setAttribute('aria-label', t('Chat message'));
+    sendBtn.textContent = t('Send');
+    sendBtn.setAttribute('aria-label', t('Send chat message'));
+    rendered.clear();
+    logEl.replaceChildren();
+    refresh();
+  }
+  onLocaleChange(paintChrome);
   refresh();
   return { refresh, noteStory, clearStory };
 }

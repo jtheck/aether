@@ -11,6 +11,7 @@ import {
 import { FIELD_CHUNKS } from '../lobby/modes.js';
 import { mapTypeById } from '../sim/mapType.js';
 import { matchStatOwners, matchStatRows } from './matchStats.js';
+import { t } from '../i18n/i18n.js';
 
 const COLORS = ['#5ee0e0', '#e07070', '#e0b050', '#c9a0ff', '#8fd48f'];
 const METRICS = [
@@ -80,7 +81,7 @@ export function mapLine(garden, replay) {
   const labels = mapLabels(garden, replay);
   if (labels.name) return labels.name;
   const chunks = chunksOf(replay?.fieldSize, garden?.w || replay?.mapW);
-  return chunks ? `Auto ${chunks}x${chunks}` : '';
+  return chunks ? t('Auto {n}x{n}', { n: chunks }) : '';
 }
 
 /** Saved snapshot line. A bare size word becomes `Auto 9x9`. */
@@ -88,11 +89,11 @@ export function snapMapLine(doc) {
   const name = cleanLabel(doc?.map);
   if (name) return name;
   const size = cleanLabel(doc?.mapSize).toLowerCase();
-  if (FIELD_CHUNKS[size]) return `Auto ${FIELD_CHUNKS[size]}x${FIELD_CHUNKS[size]}`;
+  if (FIELD_CHUNKS[size]) return t('Auto {n}x{n}', { n: FIELD_CHUNKS[size] });
   const tiles = size.match(/(\d+)/);
   if (tiles) {
     const n = chunksOf('', Number(tiles[1]));
-    if (n) return `Auto ${n}x${n}`;
+    if (n) return t('Auto {n}x{n}', { n });
   }
   return '';
 }
@@ -234,7 +235,11 @@ function buildTimeline(doc) {
       mark.style.left = `${x * 100}%`;
       mark.style.setProperty('--stack', String(stack));
       mark.style.zIndex = String(stack + 1);
-      mark.title = `${player.name || 'Player'} ${techName(row.kind, row.id)} ${snapClock(row.tick)}`;
+      mark.title = t('{name} {tech} {time}', {
+        name: player.name || t('Player'),
+        tech: techName(row.kind, row.id),
+        time: snapClock(row.tick),
+      });
       const src = techIcon(row.kind, row.id);
       if (src) {
         const img = document.createElement('img');
@@ -253,7 +258,7 @@ function buildTimeline(doc) {
   if (!any) {
     const empty = document.createElement('p');
     empty.className = 'snap-empty';
-    empty.textContent = 'No buildings finished.';
+    empty.textContent = t('No buildings finished.');
     wrap.append(empty);
   }
   return wrap;
@@ -298,18 +303,18 @@ function statsTable(doc) {
     const th = document.createElement('th');
     th.className = 'snap-g';
     th.colSpan = cols.length;
-    th.textContent = group;
+    th.textContent = t(group);
     groups.append(th);
     cols.forEach((label, i) => {
       const col = document.createElement('th');
       if (i === 0) col.className = 'snap-g';
-      col.textContent = label;
-      if (label === 'Lost' && group === 'Units') col.title = 'Units lost';
-      if (label === 'Lost' && group === 'Buildings') col.title = 'Buildings lost';
-      if (label === 'Razed') col.title = 'Buildings razed';
-      if (label === 'Trained') col.title = 'Units trained';
-      if (label === 'Unspent') col.title = 'Average resources in hand';
-      if (label === 'APM') col.title = 'Actions per minute over the match';
+      col.textContent = t(label);
+      if (label === 'Lost' && group === 'Units') col.title = t('Units lost');
+      if (label === 'Lost' && group === 'Buildings') col.title = t('Buildings lost');
+      if (label === 'Razed') col.title = t('Buildings razed');
+      if (label === 'Trained') col.title = t('Units trained');
+      if (label === 'Unspent') col.title = t('Average resources in hand');
+      if (label === 'APM') col.title = t('Actions per minute over the match');
       labels.append(col);
     });
   }
@@ -318,7 +323,7 @@ function statsTable(doc) {
     const src = statFor(doc, player, i);
     const tr = document.createElement('tr');
     const name = document.createElement('td');
-    name.textContent = player.name || src.name || 'Player';
+    name.textContent = player.name || src.name || t('Player');
     name.style.color = COLORS[i % COLORS.length];
     tr.append(name);
     const values = [
@@ -375,7 +380,7 @@ export function mountMatchSnapshot(parent, doc, opts) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'snap-key';
-    btn.textContent = label;
+    btn.textContent = t(label);
     btn.setAttribute('aria-pressed', id === current ? 'true' : 'false');
     btn.addEventListener('click', () => {
       current = id;

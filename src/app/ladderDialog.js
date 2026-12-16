@@ -10,6 +10,7 @@ import { getPlayerColor, getPlayerName } from './settings.js';
 import { focusMenuEl } from './input/gamepad.js';
 import { cleanMapName } from '../lobby/modes.js';
 import { matchCardOpen } from '../lobby/protocol.js';
+import { onLocaleChange, t } from '../i18n/i18n.js';
 
 const PLAYER_HEX = /^#[0-9a-fA-F]{6}$/;
 
@@ -26,7 +27,8 @@ export function ladderMapLabel(state) {
   if (!dealt) return '';
   const size = String(state?.settings?.fieldSize || '');
   if (!size) return '';
-  return size.charAt(0).toUpperCase() + size.slice(1);
+  const word = t(size);
+  return word.charAt(0).toUpperCase() + word.slice(1);
 }
 
 /** Forge shot for the dealt map, or the default picture. Hidden until a map is dealt. */
@@ -47,7 +49,7 @@ function matchSide(players, mirror) {
     const name = document.createElement('div');
     name.className = 'ladder-player-name';
     const text = document.createElement('span');
-    text.textContent = player?.name || 'Player';
+    text.textContent = player?.name || t('Player');
     const color = PLAYER_HEX.test(player?.color || '') ? player.color : '';
     const swatch = color ? document.createElement('span') : null;
     if (swatch) {
@@ -94,14 +96,14 @@ function renderLadderMatchup(goNames, card, match) {
   if (!hill) {
     const vs = document.createElement('div');
     vs.className = 'ladder-vs';
-    vs.textContent = 'vs';
+    vs.textContent = t('vs');
     goNames.append(vs, matchSide(right, true));
   }
   const phrase = (side) => side
-    .map((player) => [player?.name || 'Player', ratingText(player)].filter(Boolean).join(', '))
+    .map((player) => [player?.name || t('Player'), ratingText(player)].filter(Boolean).join(', '))
     .join(', ');
   const label = hill ? phrase(left) : `${phrase(left)} versus ${phrase(right)}`;
-  card?.setAttribute('aria-label', label || 'Ladder match');
+  card?.setAttribute('aria-label', label || t('Ladder match'));
 }
 
 function recentWhen(at) {
@@ -121,7 +123,7 @@ function fill(el, rows, playerId, openId) {
   if (!rows.length) {
     const empty = document.createElement('p');
     empty.className = 'note';
-    empty.textContent = 'No one yet.';
+    empty.textContent = t('No one yet.');
     el.appendChild(empty);
     return;
   }
@@ -129,7 +131,7 @@ function fill(el, rows, playerId, openId) {
   const head = document.createElement('tr');
   for (const label of ['#', 'Name', 'Rating', 'W', 'L']) {
     const th = document.createElement('th');
-    th.textContent = label;
+    th.textContent = label === '#' ? label : t(label);
     head.appendChild(th);
   }
   table.appendChild(head);
@@ -215,16 +217,16 @@ export function setupLadderDialog({ matchLobby, getUserId, onCloseMenu, onKothPl
   }
 
   function findLabel() {
-    return `Find ${ladderType()} Ladder Match`;
+    return t('Find {board} Ladder Match', { board: t(ladderType()) });
   }
 
   function cancelLabel() {
-    return `Cancel ${ladderType()} search`;
+    return t('Cancel {board} search', { board: t(ladderType()) });
   }
 
   function paintCount(text) {
     if (!goCount) return;
-    goCount.textContent = text;
+    goCount.textContent = text === 'Connecting' ? t('Connecting') : text;
     goCount.classList.toggle('is-wait', text === 'Connecting');
   }
 
@@ -273,8 +275,8 @@ export function setupLadderDialog({ matchLobby, getUserId, onCloseMenu, onKothPl
     const view = ladderSlices(board.rows || [], playerId, page);
     page = view.page;
     const season = seasonInfo(board.season || '2026-1');
-    if (title) title.textContent = season.name || 'Ladder';
-    if (seasonNum) seasonNum.textContent = season.number == null ? '' : `(Season #${season.number})`;
+    if (title) title.textContent = season.name || t('Ladder');
+    if (seasonNum) seasonNum.textContent = season.number == null ? '' : t('(Season #{n})', { n: season.number });
     if (seasonStart) seasonStart.textContent = season.started;
     board1?.setAttribute('aria-pressed', boardId === '1v1' ? 'true' : 'false');
     boardTeams?.setAttribute('aria-pressed', boardId === 'teams' ? 'true' : 'false');
@@ -284,9 +286,9 @@ export function setupLadderDialog({ matchLobby, getUserId, onCloseMenu, onKothPl
     if (aroundWrap) aroundWrap.hidden = view.around.length === 0;
     fill(aroundEl, view.around, playerId, shownId);
     fill(pageEl, view.pageRows, playerId, shownId);
-    if (pageLabel) pageLabel.textContent = `${view.page + 1} / ${view.pages}`;
+    if (pageLabel) pageLabel.textContent = t('{page} / {pages}', { page: view.page + 1, pages: view.pages });
     if (status && !searching) {
-      status.textContent = note || (looking == null ? '' : `${looking} looking.`);
+      status.textContent = note || (looking == null ? '' : t('{n} looking.', { n: looking }));
     }
   }
 
@@ -416,7 +418,7 @@ export function setupLadderDialog({ matchLobby, getUserId, onCloseMenu, onKothPl
   async function poll() {
     const userId = getUserId?.() ?? '';
     if (!userId) {
-      if (status) status.textContent = 'Still connecting. Hold on.';
+      if (status) status.textContent = t('Still connecting. Hold on.');
       return;
     }
     let res = null;
@@ -451,7 +453,10 @@ export function setupLadderDialog({ matchLobby, getUserId, onCloseMenu, onKothPl
       return;
     }
     if (status && res.status === 'waiting') {
-      status.textContent = `${res.looking ?? 1} looking.  ${res.low}–${res.high}`;
+      status.textContent = t('{n} looking.  {range}', {
+        n: res.looking ?? 1,
+        range: `${res.low}–${res.high}`,
+      });
     }
   }
 
@@ -469,7 +474,7 @@ export function setupLadderDialog({ matchLobby, getUserId, onCloseMenu, onKothPl
       if (!ready) {
         stopSearch();
         note = boardId === 'koth'
-          ? 'KOTH queue is not on the server yet.'
+          ? t('KOTH queue is not on the server yet.')
           : '2v2 queue is not on the server yet.';
         paint();
         return;
@@ -502,7 +507,7 @@ export function setupLadderDialog({ matchLobby, getUserId, onCloseMenu, onKothPl
   function versus(matchId) {
     const entry = (recentDoc?.recent || []).find((row) => row.matchId === matchId);
     const who = entry?.opponent || '';
-    return who ? `${shownName} vs. ${who}` : shownName;
+    return who ? t('{name} vs. {who}', { name: shownName, who }) : shownName;
   }
 
   function paintSnapshot(doc, matchId) {
@@ -518,7 +523,7 @@ export function setupLadderDialog({ matchLobby, getUserId, onCloseMenu, onKothPl
     if (!doc?.samples) {
       const empty = document.createElement('p');
       empty.className = 'note';
-      empty.textContent = 'No snapshot for this match.';
+      empty.textContent = t('No snapshot for this match.');
       histList.append(empty);
       return;
     }
@@ -529,14 +534,14 @@ export function setupLadderDialog({ matchLobby, getUserId, onCloseMenu, onKothPl
     recentDoc = doc;
     if (histBack) histBack.hidden = true;
     if (histMeta) histMeta.hidden = true;
-    if (histTitle) histTitle.textContent = shownName || 'Recent';
+    if (histTitle) histTitle.textContent = shownName || t('Recent');
     if (!histList) return;
     histList.replaceChildren();
     const rows = Array.isArray(doc?.recent) ? doc.recent : null;
     if (!rows || !rows.length) {
       const empty = document.createElement('p');
       empty.className = 'note';
-      empty.textContent = rows ? 'No matches yet.' : 'Could not load recent matches.';
+      empty.textContent = rows ? t('No matches yet.') : t('Could not load recent matches.');
       histList.append(empty);
       return;
     }
@@ -544,7 +549,7 @@ export function setupLadderDialog({ matchLobby, getUserId, onCloseMenu, onKothPl
     const head = document.createElement('tr');
     for (const label of ['Date', 'Mode', 'Map', 'Opponent', 'Result', 'MMR']) {
       const th = document.createElement('th');
-      th.textContent = label;
+      th.textContent = label === '#' ? label : t(label);
       head.append(th);
     }
     table.append(head);
@@ -570,7 +575,7 @@ export function setupLadderDialog({ matchLobby, getUserId, onCloseMenu, onKothPl
           td.className = win ? 'is-win' : 'is-loss';
           const word = document.createElement('span');
           word.className = 'ladder-result';
-          word.textContent = win ? 'Win' : 'Loss';
+          word.textContent = win ? t('Win') : t('Loss');
           if (entry.end === 'dc' || entry.end === 'ff') {
             const mark = document.createElement('span');
             mark.className = 'ladder-mark';
@@ -597,7 +602,7 @@ export function setupLadderDialog({ matchLobby, getUserId, onCloseMenu, onKothPl
       return;
     }
     shownId = row.playerId;
-    shownName = row.name || 'Recent';
+    shownName = row.name || t('Recent');
     const gen = ++recentGen;
     hist.hidden = false;
     if (histTitle) histTitle.textContent = shownName;
@@ -605,7 +610,7 @@ export function setupLadderDialog({ matchLobby, getUserId, onCloseMenu, onKothPl
       histList.replaceChildren();
       const loading = document.createElement('p');
       loading.className = 'note';
-      loading.textContent = 'Loading…';
+      loading.textContent = t('Loading…');
       histList.append(loading);
     }
     paint();
@@ -626,7 +631,7 @@ export function setupLadderDialog({ matchLobby, getUserId, onCloseMenu, onKothPl
       histList.replaceChildren();
       const loading = document.createElement('p');
       loading.className = 'note';
-      loading.textContent = 'Loading…';
+      loading.textContent = t('Loading…');
       histList.append(loading);
     }
     let doc = null;
@@ -676,19 +681,21 @@ export function setupLadderDialog({ matchLobby, getUserId, onCloseMenu, onKothPl
       void cancelConnect();
       return;
     }
-    if (state.phase !== 'countdown') {
-      matchLobby.leaveRoom?.();
+    // Starting is the load after the countdown. Cancel still means "don't play",
+    // not leave-and-forfeit — that race loads both clients into a frozen sim.
+    if (state.phase === 'countdown' || state.phase === 'starting' || matchLobby.canAbortStart?.()) {
+      if (state.hosting) {
+        matchLobby.cancelCountdown?.();
+        return;
+      }
+      if (state.watching) {
+        matchLobby.leaveRoom?.();
+        return;
+      }
+      matchLobby.setReady?.(false);
       return;
     }
-    if (state.hosting) {
-      matchLobby.cancelCountdown?.();
-      return;
-    }
-    if (state.watching) {
-      matchLobby.leaveRoom?.();
-      return;
-    }
-    matchLobby.setReady?.(false);
+    matchLobby.leaveRoom?.();
   }
 
   goCancel?.addEventListener('click', () => { cancelGo(); });
@@ -760,6 +767,11 @@ export function setupLadderDialog({ matchLobby, getUserId, onCloseMenu, onKothPl
     }
   }
 
+  const unsubLocale = onLocaleChange(() => {
+    paint();
+    if (hist && !hist.hidden && histBack?.hidden) paintRecent(recentDoc);
+  });
+
   return {
     refresh,
     requeue() { void requeueAfterDrop(); },
@@ -768,6 +780,7 @@ export function setupLadderDialog({ matchLobby, getUserId, onCloseMenu, onKothPl
       setOpen(false);
     },
     dispose() {
+      unsubLocale();
       clearInterval(tickTimer);
       if (lookTimer) clearInterval(lookTimer);
       stopSearch();

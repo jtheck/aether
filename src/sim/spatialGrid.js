@@ -99,10 +99,14 @@ export function spatialCellId(x, z, grid = null) {
 
 export function rebuildSpatialGrid(grid, world, include = null, indexOwners = true) {
   clearSpatialGrid(grid);
+  const half = grid.worldHalf;
+  const cols = grid.cols;
+  const rows = grid.rows;
   for (let i = 0; i < world.count; i++) {
     if (!world.alive[i] || (include && !include(world, i))) continue;
-    const { x, z } = spatialCoords(world.px[i], world.py[i], grid);
-    const cell = spatialCellId(x, z, grid);
+    const x = clampCell(Math.floor((world.px[i] + half) / SPATIAL_CELL), cols);
+    const z = clampCell(Math.floor((world.py[i] + half) / SPATIAL_CELL), rows);
+    const cell = z * cols + x;
     grid.next[i] = -1;
     const previousTail = grid.tail[cell];
     if (previousTail < 0) {
@@ -133,15 +137,22 @@ export function rebuildSpatialGrid(grid, world, include = null, indexOwners = tr
   }
 }
 
-export function queryCellBounds(px, py, radius, grid = null) {
-  const { x, z } = spatialCoords(px, py, grid);
+/**
+ * Cell range covering `radius` around a point.
+ * Pass `out` to reuse one object across queries. Copy the four edges out
+ * before a nested query — `out` is overwritten in place.
+ */
+export function queryCellBounds(px, py, radius, grid = null, out = null) {
+  const half = grid?.worldHalf ?? activeWorldHalf();
   const cols = grid?.cols ?? colsForHalf(activeWorldHalfF());
   const rows = grid?.rows ?? cols;
+  const x = clampCell(Math.floor((px + half) / SPATIAL_CELL), cols);
+  const z = clampCell(Math.floor((py + half) / SPATIAL_CELL), rows);
   const ring = Math.max(0, Math.ceil(radius / SPATIAL_CELL));
-  return {
-    minX: Math.max(0, x - ring),
-    maxX: Math.min(cols - 1, x + ring),
-    minZ: Math.max(0, z - ring),
-    maxZ: Math.min(rows - 1, z + ring),
-  };
+  const result = out || { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
+  result.minX = Math.max(0, x - ring);
+  result.maxX = Math.min(cols - 1, x + ring);
+  result.minZ = Math.max(0, z - ring);
+  result.maxZ = Math.min(rows - 1, z + ring);
+  return result;
 }

@@ -880,9 +880,11 @@ export function inBounds(tx, tz) {
 }
 
 export function isPassable(field, tx, tz) {
-  if (!inBounds(tx, tz)) return false;
-  const key = tileKey(tx, tz);
-  return field.activeMask?.[key] !== 0 && field.pass[key] !== 0;
+  if (tx < 0 || tz < 0 || tx >= _mapW || tz >= _mapH) return false;
+  const key = tz * _mapW + tx;
+  const mask = field.activeMask;
+  if (mask && mask[key] === 0) return false;
+  return field.pass[key] !== 0;
 }
 
 export function setBlocked(field, tx, tz) {
@@ -947,12 +949,16 @@ export function applyChunkMask(field, chunkMask, chunkSize = 16) {
 
 /** World X → tile column. Square boards share this half with Z. */
 export function worldToTile(x) {
-  return fx.toInt(fx.div(x + _worldHalf, TILE));
+  const n = x + _worldHalf;
+  if (n >= 0) return Math.floor(n / TILE);
+  return fx.toInt(fx.div(n, TILE));
 }
 
 /** World Z → tile row. Matches `worldToTile` when the board is square. */
 export function worldToTileZ(z) {
-  return fx.toInt(fx.div(z + _worldHalfZ, TILE));
+  const n = z + _worldHalfZ;
+  if (n >= 0) return Math.floor(n / TILE);
+  return fx.toInt(fx.div(n, TILE));
 }
 
 export function tileCenterX(tx) {
@@ -980,10 +986,17 @@ export function lineClear(field, x0, z0, x1, z1, opts = null) {
   const sx = tx0 < tx1 ? 1 : -1;
   const sz = tz0 < tz1 ? 1 : -1;
   let err = dx - dz;
+  const pass = field.pass;
+  const mask = field.activeMask;
+  const slow = field.slowMask;
+  const bw = _mapW;
+  const bh = _mapH;
 
   while (true) {
-    if (!isPassable(field, tx0, tz0)) return false;
-    if (avoidSlow && isSlowTile(field, tx0, tz0)) return false;
+    if (tx0 < 0 || tz0 < 0 || tx0 >= bw || tz0 >= bh) return false;
+    const key = tz0 * bw + tx0;
+    if ((mask && mask[key] === 0) || pass[key] === 0) return false;
+    if (avoidSlow && (!slow || slow[key] !== 0)) return false;
     if (tx0 === tx1 && tz0 === tz1) return true;
     const e2 = err << 1;
     if (e2 > -dz) {
@@ -1102,22 +1115,12 @@ export function findPath(field, sx, sy, ex, ey, wx, wy, maxWp = 32, opts = null)
   const startH = octileH(stx, stz, etx, etz);
 
   beginAstar();
-  const open = new MinHeap();
+  _astarOpen.clear();
+  const open = _astarOpen;
   astarTouch(startKey);
   _gScore[startKey] = 0;
   _cameFrom[startKey] = -1;
   open.push(startKey, startH);
-
-  const neighbors = [
-    [0, -1, CARD_COST],
-    [1, 0, CARD_COST],
-    [0, 1, CARD_COST],
-    [-1, 0, CARD_COST],
-    [1, -1, DIAG_COST],
-    [1, 1, DIAG_COST],
-    [-1, 1, DIAG_COST],
-    [-1, -1, DIAG_COST],
-  ];
 
   let expansions = 0;
   const maxExpansions = boardCells > ASTAR_STRESS_CELLS ? boardCells : ASTAR_STRESS_EXPANSIONS;
@@ -1148,22 +1151,30 @@ export function findPath(field, sx, sy, ex, ey, wx, wy, maxWp = 32, opts = null)
     }
 
     const gHere = _gScore[currentKey];
-    for (let n = 0; n < neighbors.length; n++) {
-      const nx = cx + neighbors[n][0];
-      const nz = cz + neighbors[n][1];
-      if (!isPassable(field, nx, nz)) continue;
-
-      if (neighbors[n][0] !== 0 && neighbors[n][1] !== 0) {
-        if (!isPassable(field, cx + neighbors[n][0], cz) || !isPassable(field, cx, cz + neighbors[n][1])) {
-          continue;
-        }
+    const pass = field.pass;
+    const mask = field.activeMask;
+    const bw = _mapW;
+    const bh = _mapH;
+    for (let n = 0; n < ASTAR_NEIGHBORS.length; n++) {
+      const ox = ASTAR_NEIGHBORS[n][0];
+      const oz = ASTAR_NEIGHBORS[n][1];
+      const nx = cx + ox;
+      const nz = cz + oz;
+      if (nx < 0 || nz < 0 || nx >= bw || nz >= bh) continue;
+      const pKey = nz * bw + nx;
+      if ((mask && mask[pKey] === 0) || pass[pKey] === 0) continue;
+      if (ox !== 0 && oz !== 0) {
+        const xKey = cz * bw + nx;
+        if ((mask && mask[xKey] === 0) || pass[xKey] === 0) continue;
+        const zKey = nz * bw + cx;
+        if ((mask && mask[zKey] === 0) || pass[zKey] === 0) continue;
       }
 
-      const nKey = toKey(nx, nz);
+      const nKey = nz * W + nx;
       astarTouch(nKey);
       if (_closed[nKey]) continue;
 
-      let step = neighbors[n][2];
+      let step = ASTAR_NEIGHBORS[n][2];
       if (slowAware && isSlowTile(field, nx, nz)) {
         step = fx.mul(step, SLOW_PATH_COST_MUL);
       } else if (treeSeek && !isTreeTile(field, nx, nz)) {
@@ -2433,11 +2444,27 @@ function nearestPassable(field, tx, tz, radius) {
   return null;
 }
 
+const ASTAR_NEIGHBORS = [
+  [0, -1, CARD_COST],
+  [1, 0, CARD_COST],
+  [0, 1, CARD_COST],
+  [-1, 0, CARD_COST],
+  [1, -1, DIAG_COST],
+  [1, 1, DIAG_COST],
+  [-1, 1, DIAG_COST],
+  [-1, -1, DIAG_COST],
+];
+
 /** Deterministic binary min-heap on [key, fScore]. Tie-break: lower key. */
 class MinHeap {
   constructor() {
     this.keys = [];
     this.fs = [];
+  }
+
+  clear() {
+    this.keys.length = 0;
+    this.fs.length = 0;
   }
 
   get size() {
@@ -2494,3 +2521,5 @@ class MinHeap {
     return top;
   }
 }
+
+const _astarOpen = new MinHeap();

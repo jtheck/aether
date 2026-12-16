@@ -233,6 +233,8 @@ export function createWorld(seed) {
     dotDamage: new Int16Array(MAX_ENTITIES),
     dotPeriod: new Int16Array(MAX_ENTITIES),
     dotAcc: new Int16Array(MAX_ENTITIES),
+    /** Unspent fraction of resisted fire damage (0 .. FIRE_TAKEN_DEN-1). */
+    fireTakenAcc: new Uint8Array(MAX_ENTITIES),
     dotSource: new Int32Array(MAX_ENTITIES),
     /** Stacking shaman locust chew. */
     locustTicks: new Int16Array(MAX_ENTITIES),
@@ -341,6 +343,7 @@ export function spawn(w, { x = 0, y = 0, type = 0, owner = 0, hp, speed, faceX, 
   w.dotDamage[i] = 0;
   w.dotPeriod[i] = 0;
   w.dotAcc[i] = 0;
+  if (w.fireTakenAcc) w.fireTakenAcc[i] = 0;
   w.dotSource[i] = -1;
   if (w.locustTicks) {
     w.locustTicks[i] = 0;

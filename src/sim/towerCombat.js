@@ -13,6 +13,8 @@ import {
 } from './spatialGrid.js';
 import { isCarried } from './transport.js';
 
+const _cellBounds = { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
+
 /** World-unit reach from the tower center (12 tiles). */
 export const TOWER_ATTACK_RANGE_F = 48;
 export const TOWER_ATTACK_DAMAGE = 8;
@@ -40,7 +42,11 @@ function pickTowerTarget(w, b) {
     return best;
   }
 
-  const bounds = queryCellBounds(b.x, b.z, TOWER_ATTACK_RANGE, grid);
+  queryCellBounds(b.x, b.z, TOWER_ATTACK_RANGE, grid, _cellBounds);
+  const minX = _cellBounds.minX;
+  const maxX = _cellBounds.maxX;
+  const minZ = _cellBounds.minZ;
+  const maxZ = _cellBounds.maxZ;
   let best = -1;
   let bestD2 = TOWER_ATTACK_RANGE_SQ + 1;
   const consider = (i) => {
@@ -54,8 +60,8 @@ function pickTowerTarget(w, b) {
     }
   };
 
-  for (let z = bounds.minZ; z <= bounds.maxZ; z++) {
-    for (let x = bounds.minX; x <= bounds.maxX; x++) {
+  for (let z = minZ; z <= maxZ; z++) {
+    for (let x = minX; x <= maxX; x++) {
       const cell = spatialCellId(x, z, grid);
       if (grid.overflowOwners || (b.owner | 0) >= SPATIAL_OWNER_SLOTS) {
         let i = grid.head[cell];

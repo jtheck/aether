@@ -478,8 +478,8 @@ export const UNIT_DEFS = [
     primaryAbility: null,
     mechanical: true,
     slowMul: 0.85,
-    /** Ground fire and fireballs do not hurt this hull. */
-    fireImmune: true,
+    /** Keeps 1/10 of fire damage (90% resist) from ground fire and fireballs. */
+    fireTaken: 1,
   },
   {
     id: UNIT.ROCK_GOLEM,
@@ -681,9 +681,16 @@ export function isFlyer(typeId) {
   return !!getUnitDef(typeId).fly;
 }
 
-/** Ground-fire patches and fireball splash skip this unit. */
-export function unitImmuneToFire(typeId) {
-  return !!getUnitDef(typeId).fireImmune;
+/** Fire damage kept is this many parts out of FIRE_TAKEN_DEN. Omit on a unit = all of it. */
+export const FIRE_TAKEN_DEN = 10;
+
+/** Portion of fire damage this unit keeps. 1 is 90% resist; 0 would ignore fire. */
+export function fireTakenNum(typeId) {
+  const v = getUnitDef(typeId).fireTaken;
+  if (v == null) return FIRE_TAKEN_DEN;
+  if (v <= 0) return 0;
+  if (v >= FIRE_TAKEN_DEN) return FIRE_TAKEN_DEN;
+  return v | 0;
 }
 
 /** A* prices slow tiles so the unit walks around woods / mud (monk, engineer). */

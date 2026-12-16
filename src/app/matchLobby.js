@@ -77,6 +77,7 @@ function unrefTimer(timer) {
  * @param {(active: boolean) => void} [opts.onActiveChange]
  * @param {(cfg: object) => void | Promise<void>} [opts.onStartMatch]
  * @param {() => void} [opts.onLeaveMatch]
+ * @param {() => void | Promise<void>} [opts.onStartAborted] - countdown fired, then the start was cancelled before play
  * @param {(reason: string) => void | Promise<void>} [opts.onAbortMatch]
  * @param {() => void} [opts.onRankedPregameEnd] - opponent left before the match; requeue
  */
@@ -94,6 +95,7 @@ export function createMatchLobby({
   onActiveChange,
   onStartMatch,
   onLeaveMatch,
+  onStartAborted,
   onAbortMatch,
   onRankedLeave,
   onRankedDisconnect,
@@ -146,6 +148,8 @@ export function createMatchLobby({
   let lockstepOn = false;
   /** Bumped on each chapter reset so leftover FRAME/CONFIRM from the old map are dropped. */
   let lockstepEpoch = 0;
+  /** Bumped when a start is committed and again when that start is cancelled or the room dies. */
+  let startToken = 0;
   /** True after a match table was loaded - Leave must restore the sandbox. */
   let hadMatch = false;
   /** When this ranked room entered waiting, before the first countdown. */
@@ -671,19 +675,20 @@ export function createMatchLobby({
       return;
     }
     phase = 'starting';
+    const token = ++startToken;
+    const room = roomId;
     emit();
     const snap = snapshot();
     Promise.resolve(onStartMatch?.(snap))
       .then(() => {
-        if (phase !== 'starting' || roomId !== snap.roomId) return;
+        if (token !== startToken || phase !== 'starting' || roomId !== room) return;
         enterPlaying();
       })
       .catch((err) => {
         console.error('[lobby] match start failed', err);
-        if (phase === 'starting') {
-          phase = 'waiting';
-          emit();
-        }
+        if (token !== startToken || phase !== 'starting') return;
+        phase = 'waiting';
+        emit();
       });
   }
 
@@ -704,14 +709,24 @@ export function createMatchLobby({
   }
 
   function abortCountdown(broadcast = false) {
-    if (phase !== 'countdown') return;
+    // Tick 0 is the load handshake. A cancel that arrives as the table appears
+    // has to drop back to the room, or both clients sit on a sim with no peer.
+    const opening = phase === 'playing' && lockstepOn && (session?.confirmedTick | 0) === 0;
+    if (phase !== 'countdown' && phase !== 'starting' && !opening) return;
+    const unwind = phase === 'starting' || opening;
     clearCountdown();
+    startToken += 1;
+    if (opening) {
+      detachSession();
+      hadMatch = false;
+    }
     phase = 'waiting';
     if (broadcast && hosting) {
       sendData({ type: MSG.ABORT });
       sendType({ type: MSG.ABORT });
     }
     emit();
+    if (unwind) onStartAborted?.();
   }
 
   function applyState(msg) {
@@ -828,6 +843,7 @@ export function createMatchLobby({
     linkGone.clear();
     presenceSeen.clear();
     rosterRev = 0;
+    startToken += 1;
     if (stallClaimed) onRankedDisconnectClear?.();
     stallClaimed = false;
     rankedWaitSince = 0;
@@ -1166,7 +1182,22 @@ export function createMatchLobby({
 
   function leaveRoom() {
     if (phase === 'idle') return;
-    const wasPlaying = phase === 'playing' || phase === 'starting';
+    // The table is not a match yet. Forfeiting here used to load both clients
+    // and then leave lockstep with nobody to confirm the opening tick.
+    if (phase === 'starting') {
+      const requeue = ranked && !hadMatch;
+      if (hosting) gameLobby?.announce?.(announcePayload(MSG.CLOSED));
+      else {
+        const payload = membership({ type: MSG.LEAVE });
+        sendType(payload);
+        sendData(payload);
+      }
+      resetRoom();
+      onLeaveMatch?.();
+      if (requeue) onRankedPregameEnd?.();
+      return;
+    }
+    const wasPlaying = phase === 'playing';
     const restoreWorld = hadMatch || wasPlaying;
     if (wasPlaying && !watching) {
       const me = localId();
@@ -1291,8 +1322,22 @@ export function createMatchLobby({
     p2p?.sendData?.(msg);
   }
 
+  function startNotCommitted() {
+    if (phase === 'countdown' || phase === 'starting') return true;
+    return phase === 'playing' && lockstepOn && (session?.confirmedTick | 0) === 0;
+  }
+
   function setReady(ready) {
-    if (watching || hosting || phase === 'idle' || phase === 'starting' || phase === 'playing') return;
+    if (watching || hosting || phase === 'idle') return;
+    if (phase === 'playing' && !startNotCommitted()) return;
+    if (phase === 'starting' || (phase === 'playing' && startNotCommitted())) {
+      if (ready) return;
+      const readyMsg = membership({ type: MSG.READY, ready: false });
+      sendType(readyMsg);
+      sendData(readyMsg);
+      abortCountdown(false);
+      return;
+    }
     const me = localId();
     if (!me) return;
     seats = setSeatReady(seats, me, ready);
@@ -1391,7 +1436,7 @@ export function createMatchLobby({
   }
 
   function cancelCountdown() {
-    if (!hosting || phase !== 'countdown') return false;
+    if (!hosting || !startNotCommitted()) return false;
     abortCountdown(true);
     return true;
   }
@@ -1494,7 +1539,33 @@ export function createMatchLobby({
 
   function onGuestLeave(msg) {
     if (!admit(msg, false)) return;
-    if (phase === 'starting' || phase === 'playing') {
+    if (phase === 'starting') {
+      const userId = senderUserId(msg);
+      if (!hosting) {
+        if (sameUserId(userId, hostId) || sameUserId(userId, hostFromHint)) {
+          const requeue = ranked && !hadMatch;
+          resetRoom();
+          onLeaveMatch?.();
+          if (requeue) onRankedPregameEnd?.();
+        }
+        return;
+      }
+      if (spectatorOf(spectators, userId)) {
+        spectators = removeSpectator(spectators, userId);
+        forgetPeerUser(userId);
+        publishRoom();
+        return;
+      }
+      if (hostRelease(msg)) {
+        forgetPeerUser(userId);
+        noteRankedLeave(userId);
+        abortCountdown(true);
+        if (abandonRankedIfShort()) return;
+        publishRoom();
+      }
+      return;
+    }
+    if (phase === 'playing') {
       const userId = senderUserId(msg);
       if (ranked) onRankedForfeitBy?.(userId);
       else noteRankedLeave(userId);
@@ -1535,7 +1606,8 @@ export function createMatchLobby({
   function onGuestReady(msg) {
     if (!admit(msg, false)) return;
     if (!hostSetReady(msg)) return;
-    if (phase === 'countdown' && !msg.ready) abortCountdown(true);
+    if (!msg.ready && startNotCommitted()) abortCountdown(true);
+    else if (phase === 'countdown' && !msg.ready) abortCountdown(true);
     publishRoom();
     if (msg.ready) maybeRankedStart();
   }
@@ -1550,9 +1622,22 @@ export function createMatchLobby({
     if (phase === 'idle' || !roomId || data.roomId !== roomId || data.mode !== mode) return;
     if (!acceptsPeerRules(data)) return;
     if (noteChat(data)) return;
+    if (data.type === MSG.ABORT) {
+      abortCountdown(false);
+      return;
+    }
     if (data.type === MSG.CLOSED && !hosting) {
-      if (phase === 'starting' || phase === 'playing') return;
-      // Match start also broadcasts CLOSED. That one carries phase playing.
+      if (phase === 'playing') return;
+      // Host backed out while the table was loading. A CLOSED from a real start
+      // carries phase playing — that one only takes the room off the browse list.
+      if (phase === 'starting') {
+        if (data.phase === 'playing') return;
+        const requeue = ranked && !hadMatch;
+        resetRoom();
+        onLeaveMatch?.();
+        if (requeue) onRankedPregameEnd?.();
+        return;
+      }
       if (phase === 'countdown' && (data.phase === 'playing' || data.phase === 'starting')) return;
       const requeue = ranked && !hadMatch;
       const restoreWorld = hadMatch;
@@ -1591,7 +1676,11 @@ export function createMatchLobby({
       return;
     }
     if (!hosting) return;
-    if (phase === 'starting' || phase === 'playing') return;
+    if (phase === 'starting' || (phase === 'playing' && startNotCommitted())) {
+      if (data.type === MSG.READY) onGuestReady(data);
+      return;
+    }
+    if (phase === 'playing') return;
     if (data.type === MSG.SPECTATE) {
       onGuestSpectate(data);
       return;
@@ -1753,7 +1842,11 @@ export function createMatchLobby({
       return;
     }
     if (!hosting) return;
-    if (phase === 'starting' || phase === 'playing') return;
+    if (phase === 'starting' || (phase === 'playing' && startNotCommitted())) {
+      if (msg.type === MSG.READY) onGuestReady(msg);
+      return;
+    }
+    if (phase === 'playing') return;
 
     if (msg.type === MSG.SPECTATE) {
       onGuestSpectate(msg);
@@ -1792,6 +1885,11 @@ export function createMatchLobby({
     setMap,
     requestStart,
     cancelCountdown,
+    pendingStartToken: () => (phase === 'starting' ? startToken : 0),
+    isPendingStart: (room, token) => (
+      phase === 'starting' && roomId === room && token === startToken && token !== 0
+    ),
+    canAbortStart: () => startNotCommitted(),
     attachSession,
     detachSession,
     returnToWaiting,

@@ -6,9 +6,12 @@ import {
   MSAA_SAMPLES_ON,
   aaEnabledForAdapter,
   ensureAaEnabledDefault,
+  DEFAULT_EDGE_SCROLL,
   getAaEnabled,
+  getEdgeScroll,
   msaaSamples,
   setAaEnabled,
+  setEdgeScroll,
   setVolumeLevel,
   toggleVolumeMute,
   DEFAULT_VOLUME_LEVEL,
@@ -76,6 +79,18 @@ describe('aaLevel storage', () => {
   it('maps the toggle onto Lite sample counts', () => {
     assert.equal(msaaSamples(false), MSAA_SAMPLES_OFF);
     assert.equal(msaaSamples(true), MSAA_SAMPLES_ON);
+  });
+});
+
+describe('edgeScroll storage', () => {
+  it('stays on until the setting is stored off', () => {
+    assert.equal(getEdgeScroll(), DEFAULT_EDGE_SCROLL);
+    assert.equal(setEdgeScroll(false), false);
+    assert.equal(store.edgeScroll, '0');
+    assert.equal(getEdgeScroll(), false);
+    assert.equal(setEdgeScroll(true), true);
+    assert.equal(store.edgeScroll, '1');
+    assert.equal(getEdgeScroll(), true);
   });
 });
 

@@ -33,7 +33,7 @@ describe('help roster cards', () => {
     const champion = cards.find((c) => c.name === 'Champion');
     assert.equal(champion.stats.find((s) => s.label === 'Health').pips, HELP_PIPS);
     assert.ok(warrior.stats.find((s) => s.label === 'Health').pips < HELP_PIPS);
-    assert.match(champion.note, /nearby/i);
+    assert.match(champion.note, /^Champion\. Melee\./);
     assert.equal(engineer.stats.find((s) => s.label === 'Damage').pips, 0);
     assert.equal(dirigible.stats.find((s) => s.label === 'Speed').pips, HELP_PIPS);
     const brigand = cards.find((c) => c.id === String(UNIT.BRIGAND));
@@ -55,14 +55,14 @@ describe('help roster cards', () => {
   it('shows the tree, the small rock, and moss with snow on one note', () => {
     const cards = helpResourceCards();
     assert.deepEqual(cards.map((c) => c.name), ['Tree', 'Mossy and snowy rocks', 'Small rock']);
-    assert.equal(cards.find((c) => c.name === 'Tree').note, 'Chop for Wood.');
-    assert.equal(cards.find((c) => c.name === 'Small rock').note, 'Mine for Minerals.');
+    assert.equal(cards.find((c) => c.name === 'Tree').note, 'Tree. Chop for Wood.');
+    assert.equal(cards.find((c) => c.name === 'Small rock').note, 'Small rock. Mine for Minerals.');
     const stone = cards.find((c) => c.name === 'Mossy and snowy rocks');
     assert.deepEqual(stone.sprites, [
       bakedSpriteUrl('/assets/models/rocks_moss.glb'),
       bakedSpriteUrl('/assets/models/rocks_snow.glb'),
     ]);
-    assert.equal(stone.note, 'Mine for Stone.');
+    assert.equal(stone.note, 'Mossy and snowy rocks. Mine for Stone.');
   });
 
   it('rates the factory as the toughest, longest building', () => {

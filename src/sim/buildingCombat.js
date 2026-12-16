@@ -55,26 +55,28 @@ export function attackBuildingInRange(w, i, b) {
   return true;
 }
 
-export function attackBuildingStandPoint(w, i, b) {
+const BUILDING_STAND_MUL = fx.fromFloat(0.62);
+
+export function attackBuildingStandPoint(w, i, b, out = null) {
   const def = getUnitDef(w.type[i]);
   const half = buildingFootprintHalf(b.type);
   const band = hybridBuildingMelee(def) ? unitMeleeRange(def) : def.attackRange;
-  const stand = half + fx.mul(band, fx.fromFloat(0.62));
+  const stand = half + fx.mul(band, BUILDING_STAND_MUL);
   const dx = w.px[i] - b.x;
   const dy = w.py[i] - b.z;
   const dist = fx.len(dx, dy);
   const nx = dist > 0 ? fx.div(dx, dist) : fx.ONE;
   const ny = dist > 0 ? fx.div(dy, dist) : 0;
-  return {
-    x: b.x + fx.mul(nx, stand),
-    y: b.z + fx.mul(ny, stand),
-  };
+  const point = out || { x: 0, y: 0 };
+  point.x = b.x + fx.mul(nx, stand);
+  point.y = b.z + fx.mul(ny, stand);
+  return point;
 }
 
-export function attackBuildingStandPointOnField(w, field, i, b) {
-  const raw = attackBuildingStandPoint(w, i, b);
-  const snapped = field ? snapToPassable(field, raw.x, raw.y) : null;
-  return snapped ? { x: snapped.x, y: snapped.y } : raw;
+export function attackBuildingStandPointOnField(w, field, i, b, out = null) {
+  const raw = attackBuildingStandPoint(w, i, b, out);
+  if (!field) return raw;
+  return snapToPassable(field, raw.x, raw.y, 8, raw) || raw;
 }
 
 export function ruinBuilding(w, field, bi) {

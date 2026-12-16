@@ -1,7 +1,7 @@
 // Deterministic pooled projectile simulation. Projectiles are not entities.
 
 import * as fx from './fixed.js';
-import { applyDamage } from './damage.js';
+import { applyDamage, applyFireDamage } from './damage.js';
 import {
   applyDamageBuilding,
   buildingFootprintHalf,
@@ -13,7 +13,6 @@ import { isBuildingAlive } from './buildings.js';
 import { lineClear, TILE_SIZE_F, worldToTile, worldToTileZ } from './field.js';
 import { applyDamageDoor, damageDoorsInRadius, isDoorAlive } from './doorCombat.js';
 import { getProjectileDef, PROJECTILE } from './projectileTypes.js';
-import { unitImmuneToFire } from './unitTypes.js';
 import { isHostile } from './teams.js';
 import { applyTreeSplash, tileIsWater } from './trees.js';
 import { spawnFireZone } from './fireZones.js';
@@ -407,18 +406,21 @@ function applySplash(w, slot, impactX, impactY, def, field) {
   const owner = store.owner[slot];
   const source = store.source[slot];
   const friendlyMul = def.friendlyFireMultiplier ?? 0;
+  const fire = !!(def.fireball || def.leavesGroundFire);
   let hit = false;
 
   for (let i = 0; i < w.count; i++) {
     if (!w.alive[i]) continue;
-    if ((def.fireball || def.leavesGroundFire) && unitImmuneToFire(w.type[i])) continue;
     if (fx.dist2(impactX, impactY, w.px[i], w.py[i]) > radius2) continue;
     let dmg = baseDamage;
     if (!isHostile(owner, w.owner[i])) {
       if (friendlyMul <= 0) continue;
       dmg = Math.max(1, Math.round(baseDamage * friendlyMul));
     }
-    if (applyDamage(w, i, dmg, source)) hit = true;
+    const hurt = fire
+      ? applyFireDamage(w, i, dmg, source)
+      : applyDamage(w, i, dmg, source);
+    if (hurt) hit = true;
   }
   const buildings = w.buildings;
   if (buildings?.length) {
@@ -464,6 +466,8 @@ function refreshWander(w, store, slot, def) {
   store.wanderOy[slot] = fx.mul(def.wanderAmount, ny);
 }
 
+const _cellBounds = { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
+
 /** Damage hostiles near the projectile; skip already-hit entities. */
 function applyPathHits(w, store, slot, def, field) {
   const grid = w.spatial;
@@ -474,11 +478,15 @@ function applyPathHits(w, store, slot, def, field) {
   const radius2 = fx.mul(radius, radius);
   const owner = store.owner[slot];
   const pierce = def.pierce || 1;
-  const bounds = queryCellBounds(cx, cy, radius, grid);
+  queryCellBounds(cx, cy, radius, grid, _cellBounds);
+  const minX = _cellBounds.minX;
+  const maxX = _cellBounds.maxX;
+  const minZ = _cellBounds.minZ;
+  const maxZ = _cellBounds.maxZ;
   let any = false;
 
-  for (let z = bounds.minZ; z <= bounds.maxZ; z++) {
-    for (let x = bounds.minX; x <= bounds.maxX; x++) {
+  for (let z = minZ; z <= maxZ; z++) {
+    for (let x = minX; x <= maxX; x++) {
       let i = grid.head[spatialCellId(x, z, grid)];
       while (i >= 0) {
         if (

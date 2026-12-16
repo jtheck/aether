@@ -5,6 +5,7 @@
 // Place overlay: aim walks the ghost; A / LB / RB stamp, B cancels, triggers yaw.
 // Pad play hides the OS pointer and shows the field mark. Mouse motion or
 // click yields both so a pad on the desk cannot steal the camera.
+// The mouse pans from a band at the screen edge (arrow-key speed at the rim).
 // Menu A on a text field opens the in-game keyboard.
 
 import { createGameInput } from './input/gameInput.js';
@@ -12,6 +13,8 @@ import { setupPointerHub } from './input/pointerHub.js';
 import { createTouchAdapter } from './input/touchAdapter.js';
 import { canvasAimClient, setPadOsCursorHidden, shouldYieldPadToPointer } from './input/gamepadCursor.js';
 import { createGamepadAdapter } from './input/gamepad.js';
+import { createEdgeScroll } from './input/edgeScroll.js';
+import { getEdgeScroll } from './settings.js';
 import { openOsKbd } from './osKbd.js';
 import { aetherSteam, createSteamOverlayGuard } from './steam.js';
 import { cameraLatency } from './cameraLatency.js';
@@ -183,8 +186,20 @@ export function setupInput(opts) {
     active: opts.inputActive,
   });
 
+  const edgeScroll = createEdgeScroll({
+    window: win,
+    document: doc,
+    canvas,
+    camera,
+    active: opts.inputActive,
+    blocked: () => overlay.isActive() || !!camera.isRmbPanning?.() || !getEdgeScroll(),
+  });
+
   return {
-    pollGamepad: () => pad.tick(),
+    pollGamepad: () => {
+      pad.tick();
+      edgeScroll.tick();
+    },
     setLocalPlayerId: (id) => game.setLocalPlayerId(id),
     setSelectedBuffer: (buf) => game.setSelectedBuffer(buf),
     setInputEnabled: (enabled) => game.setInputEnabled(enabled),
@@ -233,6 +248,7 @@ export function setupInput(opts) {
       renderer.setGamepadCursorFollow?.(false);
       camera.setInputObserver?.(null);
       pad.dispose();
+      edgeScroll.dispose();
       hub.dispose();
     },
   };

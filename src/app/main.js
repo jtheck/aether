@@ -259,6 +259,9 @@ import {
 import { resolveLogoDecalId, resolveTribeDecalId } from './decalCatalog.js';
 import { SCREENSHOT_HUD_CLASS, createScreenshotHud } from './screenshotHud.js';
 import { installNavGuard } from './navGuard.js';
+import { bootI18n, localize, onLocaleChange, t as tr } from '../i18n/i18n.js';
+
+bootI18n();
 
 const SEED = 0x1234;
 
@@ -502,11 +505,9 @@ async function main() {
   }
 
   if (typeof SharedArrayBuffer === 'undefined') {
-    showFallback(
-      'SharedArrayBuffer unavailable - need Cross-Origin-Opener-Policy: same-origin and '
-      + 'Cross-Origin-Embedder-Policy: require-corp (local: npm run serve; prod: set on CloudFront). '
-      + 'crossOriginIsolated must be true.',
-    );
+    showFallback(tr(
+      'SharedArrayBuffer unavailable - need Cross-Origin-Opener-Policy: same-origin and Cross-Origin-Embedder-Policy: require-corp (local: npm run serve; prod: set on CloudFront). crossOriginIsolated must be true.',
+    ));
     return;
   }
 
@@ -667,6 +668,8 @@ function shouldBootLoadingScreenMatch(bootCfg) {
 }
 
 let matchXr = null;
+let adventureOverRaw = null;
+let matchOverSession = null;
 /** One in-flight enter or exit. Overlapping menu trips used to double-request a session. */
 let xrFlight = null;
 /** Drive the visor veil from the HTML splash. No-op until the renderer boots. */
@@ -685,9 +688,9 @@ function paintXrButton(on) {
   const button = document.getElementById('xr_button');
   if (!button) return;
   button.classList.toggle('is-on', on);
-  button.title = on ? 'Exit XR' : 'Enter XR';
+  button.title = on ? tr('Exit XR') : tr('Enter XR');
   button.setAttribute('aria-pressed', on ? 'true' : 'false');
-  button.setAttribute('aria-label', on ? 'Exit XR' : 'Enter XR');
+  button.setAttribute('aria-label', on ? tr('Exit XR') : tr('Enter XR'));
   paintXrMode();
 }
 
@@ -695,7 +698,7 @@ function paintXrMode() {
   const el = document.getElementById('sim-xr-mode');
   if (!el) return;
   const show = !!matchXr;
-  if (show) el.textContent = 'Scene projecting in XR';
+  if (show) el.textContent = tr('Scene projecting in XR');
   if (el.hidden !== !show) el.hidden = !show;
 }
 
@@ -704,7 +707,7 @@ function paintXrAutoButton() {
   if (!button) return;
   button.classList.toggle('is-on', xrAutoOn);
   button.setAttribute('aria-pressed', xrAutoOn ? 'true' : 'false');
-  button.title = xrAutoOn ? 'Auto XR on - enter on match load' : 'Auto XR off';
+  button.title = xrAutoOn ? tr('Auto XR on - enter on match load') : tr('Auto XR off');
 }
 
 function writeXrAuto(on) {
@@ -743,11 +746,22 @@ function runXrFlight(fn) {
 /** Start a session during the load splash while the click still counts as a gesture. */
 function primeXrAutoEnter() {
   if (!xrAutoOn || matchXr) return;
-  showMatchSplash();
-  void fadeSplashVeil(1);
-  void requestMatchXr().catch((err) => {
-    console.warn('[xr] auto enter failed', err);
-  });
+  void (async () => {
+    let supported = false;
+    try {
+      supported = !!navigator.xr && await navigator.xr.isSessionSupported('immersive-vr');
+    } catch {
+      supported = false;
+    }
+    if (!supported || !xrAutoOn || matchXr) return;
+    showMatchSplash();
+    void fadeSplashVeil(1);
+    try {
+      await requestMatchXr();
+    } catch (err) {
+      console.warn('[xr] auto enter failed', err);
+    }
+  })();
 }
 
 /**
@@ -4404,6 +4418,11 @@ async function bootGame(canvas, bootCfg, { stress, animStress = 0, armyPerSide =
         kothShard.setLobbyMatchHold?.(false);
         return restoreMenuSkirmishBackdrop(ctxRef.current);
       },
+      onStartAborted: () => {
+        matchLobby.detachSession();
+        if (!matchLobby.isActive()) kothShard.setLobbyMatchHold?.(false);
+        return restoreMenuSkirmishBackdrop(ctxRef.current, { force: true });
+      },
       onAbortMatch: async (reason) => {
         matchLobby.detachSession();
         kothShard.setLobbyMatchHold?.(false);
@@ -6070,7 +6089,7 @@ function soloAiStatusLabel(temperament, difficulty) {
  * @param {{ temperament?: string, difficulty?: number | string, fog?: boolean, sharedVision?: boolean, shareVisionWith?: number[], statusLabel?: string, garden?: object, mode?: string, armyPerSide?: number }} [opts]
  */
 /** Fresh menu-table skirmish after a local win/loss (no lobby room open). */
-async function restoreMenuSkirmishBackdrop(ctx) {
+async function restoreMenuSkirmishBackdrop(ctx, opts = {}) {
   if (!ctx?.session || !ctx.renderer) return;
   ctx.endAdventure?.();
   ctx.localSoloHold = false;
@@ -6081,6 +6100,7 @@ async function restoreMenuSkirmishBackdrop(ctx) {
     statusLabel: '1v1 AI',
     mode: 'skirmish',
     armyPerSide: 0,
+    force: opts.force === true,
   });
 }
 
@@ -6094,7 +6114,7 @@ function liveMatchOpen(ctx) {
 async function startSoloAiMatch(ctx, opts = {}) {
   if (!ctx?.session || !ctx.renderer) return;
   if (ctx._soloStarting) return;
-  if (liveMatchOpen(ctx)) return;
+  if (!opts.force && liveMatchOpen(ctx)) return;
   primeXrAutoEnter();
   const {
     fog = true,
@@ -6285,7 +6305,7 @@ function winnerName(winner) {
     const name = (seat?.name ?? '').trim();
     if (name) return name;
   }
-  return `Player ${formatGameNumber(winner)}`;
+  return tr('Player {n}', { n: formatGameNumber(winner) });
 }
 
 function matchEndedByAgora(session) {
@@ -6299,6 +6319,8 @@ function matchEndedByAgora(session) {
 
 /** Drop the score card so a menu or 1v1 AI result cannot ride into another room. */
 function clearMatchScore(opts = {}) {
+  adventureOverRaw = null;
+  matchOverSession = null;
   const el = document.getElementById('match-over');
   if (!opts.keepReplay) {
     const titleEl = document.getElementById('match-over-title');
@@ -6319,20 +6341,27 @@ function clearMatchScore(opts = {}) {
   if (el) el.hidden = true;
 }
 
+function writeMatchOverText(title, sub) {
+  const el = document.getElementById('match-over');
+  const titleEl = document.getElementById('match-over-title');
+  const subEl = document.getElementById('match-over-sub');
+  if (titleEl) titleEl.textContent = title;
+  else if (el) el.textContent = sub ? `${title} - ${sub}` : title;
+  if (subEl) subEl.textContent = sub || '';
+}
+
 /** Set the shared match-over banner (title + subtitle) and reveal it. */
 function showAdventureResult(title, sub) {
   const el = document.getElementById('match-over');
   if (!el) return;
-  const titleEl = document.getElementById('match-over-title');
-  const subEl = document.getElementById('match-over-sub');
-  if (titleEl) titleEl.textContent = title;
-  else el.textContent = sub ? `${title} - ${sub}` : title;
-  if (subEl) subEl.textContent = sub || '';
-  paintMatchStats(session);
+  adventureOverRaw = { title, sub: sub || '' };
+  matchOverSession = null;
+  writeMatchOverText(localize(title), sub ? localize(sub) : '');
+  paintMatchStats(globalThis.session);
   el.hidden = false;
 }
 
-function paintMatchStats(board = session) {
+function paintMatchStats(board = globalThis.session) {
   const host = document.getElementById('match-snap');
   const table = document.getElementById('match-stats');
   if (table) {
@@ -6355,38 +6384,32 @@ function ownerName(owner) {
     const name = (seat?.name ?? '').trim();
     if (name) return name;
   }
-  return `Player ${formatGameNumber(owner)}`;
+  return tr('Player {n}', { n: formatGameNumber(owner) });
 }
 
-function showMatchOver(session) {
-  const el = document.getElementById('match-over');
-  const titleEl = document.getElementById('match-over-title');
-  const subEl = document.getElementById('match-over-sub');
-  if (!el) return;
-  noteLadderResult(session, rememberLadderId());
-  const k = session.koth;
-  let title = 'Match over';
+function matchOverCopy(board) {
+  const k = board.koth;
+  let title = tr('Match over');
   let sub = '';
-  if (session.matchWinner != null && session.matchWinner >= 0) {
-    const winner = session.matchWinner;
-    const agora = matchEndedByAgora(session);
-    const localId = session.localPlayerId ?? 0;
-    const watching = session.role === 'spectator' || localId < 0;
+  if (board.matchWinner != null && board.matchWinner >= 0) {
+    const winner = board.matchWinner;
+    const agora = matchEndedByAgora(board);
+    const localId = board.localPlayerId ?? 0;
+    const watching = board.role === 'spectator' || localId < 0;
     const localWin = localId >= 0 && isAlly(winner, localId);
     if (watching) {
-      title = `${winnerName(winner)} won`;
-      sub = agora ? 'Agora captured' : '';
+      title = tr('{name} won', { name: winnerName(winner) });
+      sub = agora ? tr('Agora captured') : '';
     } else {
-      title = localWin ? 'Victory' : 'Defeat';
+      title = localWin ? tr('Victory') : tr('Defeat');
       if (agora) {
         sub = localWin
-          ? 'Agora captured'
-          : `Player ${formatGameNumber(winner)} captured the agora`;
+          ? tr('Agora captured')
+          : tr('Player {n} captured the agora', { n: formatGameNumber(winner) });
       } else {
-        sub = localWin ? 'Last standing' : 'No pop remaining';
+        sub = localWin ? tr('Last standing') : tr('No pop remaining');
       }
     }
-    if (agora) aetherSteam.notifyKothDefeat(session);
   } else if (k) {
     let best = 0;
     let bestScore = -1;
@@ -6396,11 +6419,25 @@ function showMatchOver(session) {
         best = i;
       }
     }
-    sub = `Player ${formatGameNumber(best)} wins (${formatGameNumber(bestScore)} pts)`;
+    sub = tr('Player {n} wins ({score} pts)', {
+      n: formatGameNumber(best),
+      score: formatGameNumber(bestScore),
+    });
   }
-  if (titleEl) titleEl.textContent = title;
-  else el.textContent = sub ? `${title} - ${sub}` : title;
-  if (subEl) subEl.textContent = sub;
+  return { title, sub };
+}
+
+function showMatchOver(session) {
+  const el = document.getElementById('match-over');
+  if (!el) return;
+  noteLadderResult(session, rememberLadderId());
+  if (session.matchWinner != null && session.matchWinner >= 0 && matchEndedByAgora(session)) {
+    aetherSteam.notifyKothDefeat(session);
+  }
+  adventureOverRaw = null;
+  matchOverSession = session;
+  const copy = matchOverCopy(session);
+  writeMatchOverText(copy.title, copy.sub);
   paintMatchStats(session);
   el.hidden = false;
 }
@@ -6441,7 +6478,9 @@ function armReplaySave(session, names) {
     opponent: replayOpponentName(names, session.localPlayerId),
   });
   btn.hidden = false;
-  btn.textContent = `Save replay · ${formatReplayBytes(jsonByteLength(pendingReplayFile))}`;
+  btn.textContent = tr('Save replay · {size}', {
+    size: formatReplayBytes(jsonByteLength(pendingReplayFile)),
+  });
   if (btn.dataset.bound !== '1') {
     btn.dataset.bound = '1';
     btn.addEventListener('click', () => {
@@ -6465,6 +6504,7 @@ function useKothAi(bootCfg, stress, animStress, solo) {
 
 /** Last shard/boot message. HUD-owned offer/role labels are ignored so they don't flash. */
 let statusHint = '';
+let lastStatusRaw = '';
 /** Assigned once bootGame creates paintStatus. */
 let paintHudStatus = null;
 
@@ -6483,22 +6523,24 @@ function paintCornerMark(label) {
 }
 
 function setStatusText(text) {
-  const next = text ?? '';
-  if (statusHintIsHudOwned(next)) {
+  const raw = text ?? '';
+  lastStatusRaw = raw;
+  const next = localize(raw);
+  if (statusHintIsHudOwned(raw)) {
     statusHint = '';
     if (paintHudStatus) {
       paintHudStatus();
       return;
     }
   } else {
-    statusHint = next;
+    statusHint = raw;
     if (paintHudStatus) {
       paintHudStatus();
       return;
     }
   }
   const el = document.getElementById('status-time') || document.getElementById('status');
-  if (el) el.textContent = statusHint || next;
+  if (el) el.textContent = next;
 }
 
 async function waitForGetFireP2p(timeoutMs = 5000) {
@@ -6664,8 +6706,23 @@ async function loadAdventureGardenUrl(ctx, url, kothShard, extras = {}) {
   setStatusText('Adventure - match on');
 }
 
+async function dropAbortedLobbyStart(ctx, kothShard, matchLobby, heldSolo, owned) {
+  matchLobby?.detachSession?.();
+  if (owned === false || ctx._soloStarting) return;
+  ctx.localSoloHold = heldSolo;
+  if (!matchLobby?.isActive?.()) kothShard?.setLobbyMatchHold?.(false);
+  await restoreMenuSkirmishBackdrop(ctx, { force: true });
+}
+
 async function startLobbyMatch(ctx, snapshot, kothShard, matchLobby, sideMenu) {
   if (!ctx?.session) return;
+  const startRoom = snapshot?.roomId ?? null;
+  const startToken = matchLobby?.pendingStartToken?.() ?? 0;
+  const startStillLive = () => (
+    typeof matchLobby?.isPendingStart !== 'function'
+    || matchLobby.isPendingStart(startRoom, startToken)
+  );
+  if (!startStillLive()) return;
   primeXrAutoEnter();
   const cfg = liveConfigFromLobby(snapshot, kothShard?.getUserId?.() ?? null);
   const spectating = cfg.localPlayerId < 0;
@@ -6695,6 +6752,7 @@ async function startLobbyMatch(ctx, snapshot, kothShard, matchLobby, sideMenu) {
       throw err;
     }
   }
+  if (!startStillLive()) return;
   const heldSolo = ctx.localSoloHold;
   ctx.localSoloHold = true;
   kothShard?.setLobbyMatchHold?.(true);
@@ -6713,6 +6771,10 @@ async function startLobbyMatch(ctx, snapshot, kothShard, matchLobby, sideMenu) {
       armyPerSide: 0,
       deferSplashReveal: true,
     }, kothShard);
+    if (!startStillLive()) {
+      await dropAbortedLobbyStart(ctx, kothShard, matchLobby, heldSolo, owned);
+      return;
+    }
     if (owned === false) {
       ctx.localSoloHold = heldSolo;
       kothShard?.setLobbyMatchHold?.(false);
@@ -6732,6 +6794,10 @@ async function startLobbyMatch(ctx, snapshot, kothShard, matchLobby, sideMenu) {
     sideMenu?.close?.();
     ctx.matchStory?.playIntro(garden?.story);
     await revealBootSplash();
+    if (!startStillLive()) {
+      await dropAbortedLobbyStart(ctx, kothShard, matchLobby, heldSolo, true);
+      return;
+    }
     const label = snapshot.mode === 'teams'
       ? 'Teams'
       : snapshot.mode === 'adventure'
@@ -6990,12 +7056,37 @@ function showFallback(msg) {
   const heading = el.querySelector('strong');
   const p = el.querySelector('[data-msg]');
   if (navigator.onLine === false) {
-    if (heading) heading.textContent = "You're offline";
-    if (p) p.textContent = 'Reconnect to play Æther.Garden.';
+    if (heading) heading.textContent = tr("You're offline");
+    if (p) p.textContent = tr('Reconnect to play Æther.Garden.');
     return;
   }
-  if (p && msg) p.textContent = msg;
+  if (p && msg) p.textContent = localize(msg);
 }
+
+onLocaleChange(() => {
+  paintXrButton(!!matchXr);
+  paintXrAutoButton();
+  if (lastStatusRaw) setStatusText(lastStatusRaw);
+  if (adventureOverRaw) {
+    writeMatchOverText(
+      localize(adventureOverRaw.title),
+      adventureOverRaw.sub ? localize(adventureOverRaw.sub) : '',
+    );
+    paintMatchStats(globalThis.session);
+  } else if (matchOverSession) {
+    const copy = matchOverCopy(matchOverSession);
+    writeMatchOverText(copy.title, copy.sub);
+    paintMatchStats(matchOverSession);
+  }
+  if (pendingReplayFile) {
+    const btn = document.getElementById('match-replay-save');
+    if (btn && !btn.hidden) {
+      btn.textContent = tr('Save replay · {size}', {
+        size: formatReplayBytes(jsonByteLength(pendingReplayFile)),
+      });
+    }
+  }
+});
 
 main().catch((err) => {
   console.error(err);

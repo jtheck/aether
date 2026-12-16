@@ -314,6 +314,7 @@ export function mixCombatStatusChecksum(mix, w) {
     mix(w.dotAcc[i]);
     mix(w.dotSource[i]);
     mix(w.frostTicks[i]);
+    if (w.fireTakenAcc) mix(w.fireTakenAcc[i]);
     if (w.locustTicks) {
       mix(w.locustTicks[i]);
       mix(w.locustStacks[i]);

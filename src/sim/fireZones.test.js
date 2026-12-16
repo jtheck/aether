@@ -153,7 +153,7 @@ function stepWalkThroughDamages() {
   assert.ok(w.hp[foe] < hpBefore);
 }
 
-function tankIgnoresGroundFireAndFireballSplash() {
+function tankResistsGroundFireAndFireballSplash() {
   const { w, field } = makeArena();
   const tank = spawn(w, { type: UNIT.TANK, owner: 1, x: fx.fromFloat(8), y: 0 });
   const foe = spawn(w, { type: UNIT.WARRIOR, owner: 1, x: fx.fromFloat(8), y: fx.fromFloat(1) });
@@ -168,11 +168,14 @@ function tankIgnoresGroundFireAndFireballSplash() {
     damage: FIRE_ZONE_DAMAGE,
     friendlyMul: 0,
   });
-  for (let t = 0; t < FIRE_ZONE_DAMAGE_INTERVAL; t++) fireZoneSystem(w);
-  assert.equal(w.hp[tank], tankHp, 'ground fire skips the tank');
-  assert.ok(w.hp[foe] < foeHp, 'ground fire still burns everyone else');
+  // Five pulses of 2: the tank banks 2/10 each time and pays 1 HP on the fifth.
+  const pulses = 5;
+  for (let t = 0; t < FIRE_ZONE_DAMAGE_INTERVAL * pulses; t++) fireZoneSystem(w);
+  assert.equal(w.hp[tank], tankHp - 1, 'ground fire chips the tank at 10%');
+  assert.equal(w.hp[foe], foeHp - FIRE_ZONE_DAMAGE * pulses, 'ground fire still burns everyone else');
 
   const afterZone = w.hp[foe];
+  const tankAfterZone = w.hp[tank];
   spawnProjectile(w, {
     type: PROJECTILE.CANNON,
     owner: 0,
@@ -187,7 +190,7 @@ function tankIgnoresGroundFireAndFireballSplash() {
   });
   for (let t = 0; t < 40 && w.projectiles.activeCount; t++) projectileSystem(w, field);
   assert.equal(w.projectiles.activeCount, 0);
-  assert.equal(w.hp[tank], tankHp, 'fireball splash skips the tank');
+  assert.equal(w.hp[tank], tankAfterZone - 1, 'fireball splash chips the tank at 10%');
   assert.ok(w.hp[foe] < afterZone, 'fireball splash still hits everyone else');
 }
 
@@ -221,6 +224,6 @@ expiresAndPublishes();
 fireballSplashLeavesZone();
 fireballOnWaterLeavesNoZone();
 stepWalkThroughDamages();
-tankIgnoresGroundFireAndFireballSplash();
+tankResistsGroundFireAndFireballSplash();
 burnsFarmsHarderThanOtherBuildings();
 console.log('fireZones.test.js: ok');

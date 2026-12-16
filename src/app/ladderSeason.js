@@ -1,6 +1,8 @@
 // Named ladder seasons. The id is the server SEASON value (2026-1, 2026-2, …).
 // Each season runs eight weeks from the previous start.
 
+import { t } from '../i18n/i18n.js';
+
 const MONTHS = [
   'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December',
@@ -21,7 +23,11 @@ export function formatSeasonStart(iso) {
   if (!match) return '';
   const month = MONTHS[Number(match[2]) - 1];
   if (!month) return '';
-  return `Started ${month} ${Number(match[3])}, ${match[1]}`;
+  return t('Started {month} {day}, {year}', {
+    month: t(month),
+    day: Number(match[3]),
+    year: match[1],
+  });
 }
 
 /** @param {string} [id] */

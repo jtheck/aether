@@ -5,6 +5,7 @@ import {
   SHADOW_LABELS,
   fxTier,
   getAaEnabled,
+  getEdgeScroll,
   getFxMode,
   getPlayerColor,
   getPlayerName,
@@ -14,6 +15,7 @@ import {
   resolveAaEnabled,
   resolveShadowMode,
   setAaEnabled,
+  setEdgeScroll,
   setFxMode,
   setVolumeLevel,
   setPlayerColor,
@@ -53,6 +55,14 @@ import { blowGraffiti } from './graffitiPuff.js';
 import { mountHelpRoster } from './helpRoster.js';
 import { wireHelpControlsAutoOpen } from './helpControlsDevice.js';
 import { focusMenuEl } from './input/gamepad.js';
+import {
+  getActiveLocale,
+  listLocales,
+  localize,
+  onLocaleChange,
+  setActiveLocale,
+  t,
+} from '../i18n/i18n.js';
 
 /**
  * @param {object} opts
@@ -120,17 +130,41 @@ export function setupMenu({
   const volumeValue = /** @type {HTMLElement} */ (drawer.querySelector('#volume_value'));
   const nameInput = /** @type {HTMLInputElement} */ (drawer.querySelector('#name_input'));
   const aaEnabled = /** @type {HTMLInputElement | null} */ (drawer.querySelector('#aa_enabled'));
+  const edgeScrollEnabled = /** @type {HTMLInputElement | null} */ (drawer.querySelector('#edge_scroll'));
   const aaNote = /** @type {HTMLElement | null} */ (drawer.querySelector('#aa_note'));
   const skinsBtn = /** @type {HTMLButtonElement | null} */ (drawer.querySelector('#skins_b'));
   const colorPicker = /** @type {HTMLSelectElement} */ (drawer.querySelector('#color_picker'));
-  colorPicker.replaceChildren(
-    ...PLAYER_COLORS.map((c) => {
-      const opt = document.createElement('option');
-      opt.value = c.hex;
-      opt.textContent = c.name;
-      return opt;
-    }),
-  );
+  const localePicker = /** @type {HTMLSelectElement | null} */ (drawer.querySelector('#locale_picker'));
+  function paintColors() {
+    const current = colorPicker.value || getPlayerColor();
+    colorPicker.replaceChildren(
+      ...PLAYER_COLORS.map((c) => {
+        const opt = document.createElement('option');
+        opt.value = c.hex;
+        opt.textContent = t(c.name);
+        return opt;
+      }),
+    );
+    if (current) colorPicker.value = current;
+  }
+  paintColors();
+  function paintLocales() {
+    if (!localePicker) return;
+    const current = getActiveLocale();
+    localePicker.replaceChildren(
+      ...listLocales().map((loc) => {
+        const opt = document.createElement('option');
+        opt.value = loc.id;
+        opt.textContent = loc.label;
+        return opt;
+      }),
+    );
+    localePicker.value = current;
+  }
+  paintLocales();
+  localePicker?.addEventListener('change', () => {
+    setActiveLocale(localePicker.value, { persist: true });
+  });
   const practiceToggle = /** @type {HTMLButtonElement | null} */ (drawer.querySelector('#practice-toggle'));
   const practiceBody = /** @type {HTMLElement | null} */ (drawer.querySelector('#practice-body'));
   const soloBtn = /** @type {HTMLButtonElement} */ (drawer.querySelector('#solo_ai_b'));
@@ -151,18 +185,18 @@ export function setupMenu({
     xrButton.addEventListener('click', () => {
       const banner = document.getElementById('sim-xr-mode');
       if (!getXrActive?.() && banner) {
-        banner.textContent = 'Starting XR…';
+        banner.textContent = t('Starting XR…');
         banner.hidden = false;
       }
       Promise.resolve(onToggleXr?.()).catch((err) => {
         console.warn('[xr] session failed', err);
         xrButton.classList.remove('is-on');
-        xrButton.title = 'Enter XR';
+        xrButton.title = t('Enter XR');
         xrButton.setAttribute('aria-pressed', 'false');
-        xrButton.setAttribute('aria-label', 'Enter XR');
+        xrButton.setAttribute('aria-label', t('Enter XR'));
         if (banner) {
           const detail = err instanceof Error ? err.message : String(err || 'Unknown error');
-          banner.textContent = `XR failed: ${detail.slice(0, 240)}`;
+          banner.textContent = t('XR failed: {detail}', { detail: detail.slice(0, 240) });
           banner.hidden = false;
         }
       });
@@ -197,39 +231,43 @@ export function setupMenu({
   ];
 
   function paintShadow(mode) {
-    sliderValue.textContent = SHADOW_LABELS[mode];
+    sliderValue.textContent = t(SHADOW_LABELS[mode]);
     const tier = shadowTier(mode);
     const needsReload = mode !== 0
       && (tier.mapSize !== bootTier.mapSize || tier.numCascades !== bootTier.numCascades);
-    const detail = SHADOW_NOTES[mode] ?? '';
-    note.textContent = needsReload ? `${detail} Reload to apply.` : detail;
+    const detail = t(SHADOW_NOTES[mode] ?? '');
+    note.textContent = needsReload ? t('{detail} Reload to apply.', { detail }) : detail;
   }
 
   function paintFx(mode) {
-    fxValue.textContent = FX_LABELS[mode];
+    fxValue.textContent = t(FX_LABELS[mode]);
     const st = renderer.particleStats?.();
     if (mode === 0) {
-      fxNote.textContent = 'Particles off.';
+      fxNote.textContent = t('Particles off.');
       return;
     }
     if (st) {
-      fxNote.textContent = `${st.active ?? 0} active · cap ${st.capacity ?? '?'} · max ${st.hardMax ?? '?'}`;
+      fxNote.textContent = t('{active} active · cap {cap} · max {max}', {
+        active: st.active ?? 0,
+        cap: st.capacity ?? '?',
+        max: st.hardMax ?? '?',
+      });
     } else {
-      fxNote.textContent = 'Applies live.';
+      fxNote.textContent = t('Applies live.');
     }
   }
 
   function paintVolume(level) {
-    volumeValue.textContent = `${level}%`;
+    volumeValue.textContent = t('{n}%', { n: level });
   }
 
   function paintAa(enabled) {
     if (!aaNote) return;
     if (enabled !== bootAaEnabled) {
-      aaNote.textContent = 'Reload to apply.';
+      aaNote.textContent = t('Reload to apply.');
       return;
     }
-    aaNote.textContent = enabled ? '4× MSAA.' : '';
+    aaNote.textContent = enabled ? t('4× MSAA.') : '';
   }
 
   slider.addEventListener('input', () => {
@@ -265,6 +303,10 @@ export function setupMenu({
 
   aaEnabled?.addEventListener('change', () => {
     paintAa(setAaEnabled(aaEnabled.checked));
+  });
+
+  edgeScrollEnabled?.addEventListener('change', () => {
+    setEdgeScroll(edgeScrollEnabled.checked);
   });
 
   function practiceLocked() {
@@ -324,7 +366,7 @@ export function setupMenu({
   // Camera/hotkeys listen on window. Stop keydown so typing a name does not
   // pan or trip B/U/I. Leave keyup alone so a held pan key still releases.
   const keyStop = [
-    nameInput, colorPicker, aaEnabled, skinsBtn, slider, fxSlider, volumeSlider, soloBtn, openReplayBtn, testerBtn, stressBtn,
+    nameInput, colorPicker, localePicker, aaEnabled, skinsBtn, slider, fxSlider, volumeSlider, soloBtn, openReplayBtn, testerBtn, stressBtn,
     menuKothStart, menuKothClaim, menuKothLeave,
     menuMatchReady, menuMatchStart, menuMatchLeave,
     ...lobbyDrawerToggles,
@@ -351,17 +393,20 @@ export function setupMenu({
       aaEnabled.checked = enabled;
       paintAa(enabled);
     }
+    if (edgeScrollEnabled) edgeScrollEnabled.checked = getEdgeScroll();
     paintSkins();
     paintProfile();
     paintPause();
+    paintColors();
+    paintLocales();
   }
 
   function paintPause() {
     if (!pauseBtn) return;
     const paused = !!isPlayPaused?.();
-    const label = paused ? 'Resume [P]' : 'Pause [P]';
+    const label = paused ? t('Resume [P]') : t('Pause [P]');
     if (pauseBtn.textContent !== label) pauseBtn.textContent = label;
-    pauseBtn.title = paused ? 'Resume' : 'Pause';
+    pauseBtn.title = paused ? t('Resume') : t('Pause');
     pauseBtn.setAttribute('aria-pressed', paused ? 'true' : 'false');
     const allowed = canTogglePause ? !!canTogglePause() : true;
     if (pauseBtn.disabled !== !allowed) pauseBtn.disabled = !allowed;
@@ -395,7 +440,7 @@ export function setupMenu({
     const frag = document.createDocumentFragment();
     if (!items.length) {
       const empty = document.createElement('p');
-      empty.textContent = 'No alternate looks yet.';
+      empty.textContent = t('No alternate looks yet.');
       frag.appendChild(empty);
     }
     let locked = false;
@@ -406,13 +451,13 @@ export function setupMenu({
       row.className = 'skin-row';
       const label = document.createElement('label');
       label.htmlFor = selectId;
-      label.textContent = item.label;
+      label.textContent = localize(item.label);
       const select = document.createElement('select');
       select.id = selectId;
       for (const choice of item.choices) {
         const opt = document.createElement('option');
         opt.value = choice.id;
-        opt.textContent = choice.label;
+        opt.textContent = localize(choice.label);
         opt.disabled = !choice.enabled;
         select.appendChild(opt);
       }
@@ -446,8 +491,9 @@ export function setupMenu({
       btn.type = 'button';
       btn.className = 'decal-pick';
       btn.dataset.id = id;
-      btn.title = label;
-      btn.setAttribute('aria-label', label);
+      const shown = localize(label);
+      btn.title = shown;
+      btn.setAttribute('aria-label', shown);
       btn.setAttribute('aria-pressed', selected === id ? 'true' : 'false');
       if (selected === id) btn.classList.add('is-on');
       if (locked) btn.disabled = true;
@@ -458,7 +504,7 @@ export function setupMenu({
         img.decoding = 'async';
         btn.appendChild(img);
       } else {
-        btn.textContent = 'None';
+        btn.textContent = t('None');
       }
       frag.appendChild(btn);
     };
@@ -553,8 +599,8 @@ export function setupMenu({
     button.classList.toggle('is-open', open);
     drawer.setAttribute('aria-hidden', open ? 'false' : 'true');
     button.setAttribute('aria-expanded', open ? 'true' : 'false');
-    button.setAttribute('aria-label', open ? 'Close menu' : 'Open menu');
-    button.title = open ? 'Close' : 'Menu';
+    button.setAttribute('aria-label', open ? t('Close menu') : t('Open menu'));
+    button.title = open ? t('Close') : t('Menu');
     if (!open) {
       setHelpOpen(false);
       setSkinsOpen(false);
@@ -634,6 +680,18 @@ export function setupMenu({
   });
 
   const unsubFullscreen = subscribeFullscreen(paintExit);
+  const unsubLocale = onLocaleChange(() => {
+    paintMenuButton();
+    syncFromState();
+    paintExit();
+    if (helpPop) mountHelpRoster(helpPop);
+  });
+
+  function paintMenuButton() {
+    const open = isOpen();
+    button.setAttribute('aria-label', open ? t('Close menu') : t('Open menu'));
+    button.title = open ? t('Close') : t('Menu');
+  }
 
   syncFromState();
 
@@ -679,6 +737,7 @@ export function setupMenu({
     },
     dispose() {
       unsubFullscreen?.();
+      unsubLocale?.();
     },
   };
 }

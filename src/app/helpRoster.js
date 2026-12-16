@@ -15,6 +15,12 @@ import {
 } from '../sim/buildings.js';
 import { bakedSpriteUrl } from '../render/bakedAssets.js';
 import { localHudSkin, resolveUnitModelUrl } from './dlcCatalog.js';
+import { t } from '../i18n/i18n.js';
+
+function helpBlurb(name, body) {
+  if (!body) return '';
+  return `${t(`help:${name}`)}. ${t(body)}`;
+}
 
 export const HELP_PIPS = 5;
 
@@ -55,7 +61,7 @@ const UNIT_NOTE = {
   [UNIT.DIRIGIBLE]: 'Flies. Carries 6. Trained at the Perch.',
   [UNIT.WAR_BALLOON]: 'Flies. Shoots. Trained at the Perch. Needs Artillery.',
   [UNIT.APC]: 'Melee. Carries 6. Trained at the Factory.',
-  [UNIT.TANK]: 'Slow. Immune to fire. Trained at the Factory. Needs Artillery.',
+  [UNIT.TANK]: 'Slow. Resistant to fire. Trained at the Factory. Needs Artillery.',
 };
 
 const BUILDING_NOTE = {
@@ -158,7 +164,7 @@ export function helpUnitCards() {
     id: String(def.id),
     name: def.name,
     sprite: unitPortrait(def.id),
-    note: UNIT_NOTE[def.id] ?? '',
+    note: helpBlurb(def.name, UNIT_NOTE[def.id] ?? ''),
     stats: [
       { label: 'Health', pips: helpPips(def.hp, maxHp) },
       { label: 'Speed', pips: helpPips(fx.toFloat(def.speed), maxSpeed) },
@@ -188,7 +194,7 @@ export function helpBuildingCards() {
     id,
     name: getBuildingDisplayName(id),
     sprite: portraitUrl(BUILDING_MODEL_URLS[id]),
-    note: BUILDING_NOTE[id] ?? '',
+    note: helpBlurb(getBuildingDisplayName(id), BUILDING_NOTE[id] ?? ''),
     stats: [
       { label: 'Health', pips: helpPips(BUILDING_HP[id] ?? 0, maxHp) },
       { label: 'Time', pips: helpPips(BUILD_TIME[id] ?? 0, maxTime) },
@@ -201,7 +207,7 @@ export function helpResourceCards() {
     id: entry.id,
     name: entry.name,
     sprites: entry.urls.map(portraitUrl),
-    note: entry.note,
+    note: helpBlurb(entry.name, entry.note),
     stats: [],
   }));
 }
@@ -212,7 +218,7 @@ export function helpUpgradeCards() {
     id,
     name: UPGRADE_DEFS[id].name,
     sprite: portraitUrl(UPGRADE_MODEL_URLS[id]),
-    note: UPGRADE_NOTE[id] ?? `Researched at the ${upgradeHome(id)}.`,
+    note: helpBlurb(UPGRADE_DEFS[id].name, UPGRADE_NOTE[id] ?? `Researched at the ${upgradeHome(id)}.`),
     stats: [],
   }));
 }

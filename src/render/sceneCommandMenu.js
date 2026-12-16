@@ -798,25 +798,35 @@ function createSceneCommandMenu(engine, scene, groundYAt, screen, kind) {
   }
 
   function standingFace(frame) {
+    // Yaw is the panel's. Pitch is the camera height over the panel center,
+    // so the cards stand out of the lean. Aiming each icon at the camera
+    // from its own spot turned the row sideways as the view moved.
+    const right = frame.right;
+    let rx = right?.x ?? headingZ;
+    let rz = right?.z ?? -headingX;
+    const rlen = Math.hypot(rx, rz) || 1;
+    rx /= rlen;
+    rz /= rlen;
+    const hx = -rz;
+    const hz = rx;
     const eye = cameraEye();
-    let tx = eye ? eye.x - frame.x : -frame.right.z;
-    let ty = eye ? eye.y - frame.y : 0;
-    let tz = eye ? eye.z - frame.z : frame.right.x;
-    let hlen = Math.hypot(tx, tz);
-    if (hlen < 0.05) {
-      tx = headingX;
-      tz = headingZ;
-      hlen = Math.hypot(tx, tz) || 1;
-      if (Math.abs(ty) < 1e-4) ty = 1;
+    const origin = card ?? frame;
+    let ty = 0;
+    let horiz = 1;
+    if (eye && origin) {
+      const dx = eye.x - origin.x;
+      const dy = eye.y - origin.y;
+      const dz = eye.z - origin.z;
+      const h = Math.hypot(dx, dz);
+      if (h > 0.05) {
+        ty = dy;
+        horiz = h;
+      }
     }
-    const hx = tx / hlen;
-    const hz = tz / hlen;
-    const rx = hz;
-    const rz = -hx;
-    const zlen = Math.hypot(tx, ty, tz) || 1;
-    const zx = tx / zlen;
+    const zlen = Math.hypot(horiz, ty) || 1;
+    const zx = hx * (horiz / zlen);
     const zy = ty / zlen;
-    const zz = tz / zlen;
+    const zz = hz * (horiz / zlen);
     const ux = zy * rz;
     const uy = zz * rx - zx * rz;
     const uz = -zy * rx;
@@ -831,8 +841,8 @@ function createSceneCommandMenu(engine, scene, groundYAt, screen, kind) {
     const wash = WASH[gate] ?? WASH.ok;
     const world = ICON_PX * frame.wpp;
     const anchor = menuOverlayAnchor(screen._camera);
-    // Face the camera and stay upright on screen. The plate keeps its lean.
-    // Sprite quads store screen-left on local +X, so their X scale is flipped.
+    // Stand out of the plate. Sprite quads store screen-left on local +X,
+    // so their X scale is flipped.
     const face = standingFace(frame);
     if (batch.sprite) {
       const layer = batch.layers[0];

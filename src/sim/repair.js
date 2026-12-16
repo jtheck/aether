@@ -14,6 +14,8 @@ import {
   spatialCellId,
 } from './spatialGrid.js';
 
+const _cellBounds = { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
+
 /** Stand-off / work range for repairs. Big hulls stand further out (see repairReach). */
 export const REPAIR_RANGE = fx.fromFloat(4);
 
@@ -134,10 +136,14 @@ function findDamagedMechanical(w, engineer) {
     }
   };
 
-  const bounds = queryCellBounds(ox, oy, REPAIR_AGGRO, grid);
+  queryCellBounds(ox, oy, REPAIR_AGGRO, grid, _cellBounds);
+  const minX = _cellBounds.minX;
+  const maxX = _cellBounds.maxX;
+  const minZ = _cellBounds.minZ;
+  const maxZ = _cellBounds.maxZ;
   const useOwnerLists = !grid.overflowOwners && owner < SPATIAL_OWNER_SLOTS;
-  for (let z = bounds.minZ; z <= bounds.maxZ; z++) {
-    for (let x = bounds.minX; x <= bounds.maxX; x++) {
+  for (let z = minZ; z <= maxZ; z++) {
+    for (let x = minX; x <= maxX; x++) {
       const cell = spatialCellId(x, z, grid);
       if (useOwnerLists) {
         let j = grid.ownerHead[cell * SPATIAL_OWNER_SLOTS + owner];

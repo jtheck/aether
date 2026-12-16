@@ -454,6 +454,130 @@ describe('match lobby', () => {
     room.leaveRoom();
   });
 
+  it('cancel during load does not enter play', async (t) => {
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+    const p2p = fakeP2p('host');
+    let dataFn = null;
+    let release = () => {};
+    let started = 0;
+    const room = createMatchLobby({
+      getP2p: () => p2p,
+      getUserId: () => 'host',
+      gameLobby: createGameLobby({ getP2p: () => p2p }),
+      subscribeDataMessage: (fn) => { dataFn = withSim(fn); return () => {}; },
+      onStartMatch: () => {
+        started += 1;
+        return new Promise((resolve) => { release = resolve; });
+      },
+    });
+    room.createRoom('onevsone');
+    const { roomId, mode } = room.getState();
+    dataFn({ v: 1, type: MSG.JOIN, userId: 'guest', name: 'Guest', color: '#0f0', roomId, mode });
+    dataFn({ v: 1, type: MSG.READY, userId: 'guest', ready: true, roomId, mode });
+    assert.equal(room.requestStart(), true);
+    await finishCountdown(t);
+    assert.equal(room.getState().phase, 'starting');
+    assert.equal(started, 1);
+    assert.equal(room.cancelCountdown(), true);
+    assert.equal(room.getState().phase, 'waiting');
+    assert.ok(p2p.sent.some((row) => row.msg.type === MSG.ABORT));
+    release();
+    await Promise.resolve();
+    assert.equal(room.getState().phase, 'waiting');
+    room.leaveRoom();
+  });
+
+  it('a guest load honors abort and does not enter play', async () => {
+    let dataFn = null;
+    let release = () => {};
+    const guest = createMatchLobby({
+      getP2p: () => fakeP2p('guest-id'),
+      getUserId: () => 'guest-id',
+      gameLobby: createGameLobby({ getP2p: () => fakeP2p('guest-id') }),
+      subscribeDataMessage: (fn) => { dataFn = withSim(fn); return () => {}; },
+      onStartMatch: () => new Promise((resolve) => { release = resolve; }),
+    });
+    guest.joinRoom('onevsone', 'lobby-1', 'host-id');
+    dataFn({
+      v: 1,
+      type: MSG.START,
+      countdownEndsAt: Date.now() - 1,
+      roomId: 'lobby-1',
+      mode: 'onevsone',
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(guest.getState().phase, 'starting');
+    dataFn({ v: 1, type: MSG.ABORT, roomId: 'lobby-1', mode: 'onevsone' });
+    assert.equal(guest.getState().phase, 'waiting');
+    assert.equal(guest.isActive(), true);
+    release();
+    await Promise.resolve();
+    assert.equal(guest.getState().phase, 'waiting');
+    guest.leaveRoom();
+  });
+
+  it('a leave during load aborts instead of forfeiting into play', async (t) => {
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+    const p2p = fakeP2p('host');
+    let dataFn = null;
+    let release = () => {};
+    const room = createMatchLobby({
+      getP2p: () => p2p,
+      getUserId: () => 'host',
+      gameLobby: createGameLobby({ getP2p: () => p2p }),
+      subscribeDataMessage: (fn) => { dataFn = withSim(fn); return () => {}; },
+      onStartMatch: () => new Promise((resolve) => { release = resolve; }),
+    });
+    room.createRoom('onevsone');
+    const { roomId, mode } = room.getState();
+    dataFn({ v: 1, type: MSG.JOIN, userId: 'guest', name: 'Guest', color: '#0f0', roomId, mode });
+    dataFn({ v: 1, type: MSG.READY, userId: 'guest', ready: true, roomId, mode });
+    assert.equal(room.requestStart(), true);
+    await finishCountdown(t);
+    assert.equal(room.getState().phase, 'starting');
+    dataFn({ v: 1, type: MSG.LEAVE, userId: 'guest', roomId, mode });
+    assert.equal(room.getState().phase, 'waiting');
+    assert.equal(room.getState().seats.some((s) => s.userId === 'guest'), false);
+    release();
+    await Promise.resolve();
+    assert.equal(room.getState().phase, 'waiting');
+    room.leaveRoom();
+  });
+
+  it('browse-close after a real start does not cancel a guest still loading', async () => {
+    let dataFn = null;
+    let release = () => {};
+    const guest = createMatchLobby({
+      getP2p: () => fakeP2p('guest-id'),
+      getUserId: () => 'guest-id',
+      gameLobby: createGameLobby({ getP2p: () => fakeP2p('guest-id') }),
+      subscribeBroadcast: (fn) => { dataFn = withSim(fn); return () => {}; },
+      onStartMatch: () => new Promise((resolve) => { release = resolve; }),
+    });
+    guest.joinRoom('onevsone', 'lobby-1', 'host-id');
+    dataFn({
+      v: 1,
+      type: MSG.START,
+      countdownEndsAt: Date.now() - 1,
+      roomId: 'lobby-1',
+      mode: 'onevsone',
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(guest.getState().phase, 'starting');
+    dataFn({
+      v: 1,
+      type: MSG.CLOSED,
+      mode: 'onevsone',
+      roomId: 'lobby-1',
+      phase: 'playing',
+    });
+    assert.equal(guest.getState().phase, 'starting');
+    release();
+    await Promise.resolve();
+    assert.equal(guest.getState().phase, 'playing');
+    guest.leaveRoom();
+  });
+
   it('countdown finish loads playing and drops the browse row', async (t) => {
     t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
     const p2p = fakeP2p('host');

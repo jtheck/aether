@@ -9,6 +9,8 @@ import { unitMaxHp } from './namedUnit.js';
 import { isAlly } from './teams.js';
 import { queryCellBounds, spatialCellId } from './spatialGrid.js';
 
+const _cellBounds = { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
+
 /**
  * Flat pulse. Half of 50 HP, the band priest / wizard / villager sit on.
  */
@@ -114,9 +116,13 @@ export function findPriestHealTarget(w, priest, allowOverheal) {
     }
   };
 
-  const bounds = queryCellBounds(ox, oy, PRIEST_HEAL_RANGE, grid);
-  for (let z = bounds.minZ; z <= bounds.maxZ; z++) {
-    for (let x = bounds.minX; x <= bounds.maxX; x++) {
+  queryCellBounds(ox, oy, PRIEST_HEAL_RANGE, grid, _cellBounds);
+  const minX = _cellBounds.minX;
+  const maxX = _cellBounds.maxX;
+  const minZ = _cellBounds.minZ;
+  const maxZ = _cellBounds.maxZ;
+  for (let z = minZ; z <= maxZ; z++) {
+    for (let x = minX; x <= maxX; x++) {
       let j = grid.head[spatialCellId(x, z, grid)];
       while (j >= 0) {
         consider(j);

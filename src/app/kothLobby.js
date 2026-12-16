@@ -7,6 +7,7 @@ import { MIN_LIVE_PLAYERS, SHARD_ANNOUNCE_MS } from '../koth/protocol.js';
 import { resolveLobbyName } from '../koth/lobbyName.js';
 import { MODE_IDS, getMode } from '../lobby/modes.js';
 import { formatLockstepStallTitle, formatTypeLobbyRow } from './lobbyUi.js';
+import { localize, onLocaleChange, t } from '../i18n/i18n.js';
 
 /** Wait one KOTH presence tick before joining 1v1 / Teams / Adventure. */
 export const TYPE_LISTEN_FALLBACK_MS = SHARD_ANNOUNCE_MS;
@@ -27,7 +28,7 @@ function lobbyMetaLine(source) {
     ?? (Array.isArray(source.spectators) ? source.spectators.length : 0);
   const time = formatMatchTime(matchSecondsFromTick(source.tick ?? 0));
   return watching > 0
-    ? `${players}  ·  ${watching} watching  ·  ${time}`
+    ? `${players}  ·  ${t('{n} watching', { n: watching })}  ·  ${time}`
     : `${players}  ·  ${time}`;
 }
 
@@ -36,11 +37,11 @@ function lobbyMetaLine(source) {
  * @returns {{ title: string, meta: string, label: string }}
  */
 export function formatLobbyRow(lobby) {
-  const title = resolveLobbyName(lobby) || 'Open lobby';
+  const title = resolveLobbyName(lobby) || t('Open lobby');
   const seats = lobby.seats || 5;
   const players = `${lobby.activeCount}/${seats}`;
   const meta = lobbyMetaLine(lobby);
-  return { title, meta, label: `Join ${title}, ${players}` };
+  return { title, meta, label: t('Join {title}, {seats}', { title, seats: players }) };
 }
 
 /**
@@ -53,14 +54,14 @@ export function formatInLobbyStatus(presence) {
   if (presence.stalled) {
     const names = (Array.isArray(presence.players) ? presence.players : [])
       .filter((player) => player?.lagging && !player.spectator)
-      .map((player) => (player.name ?? '').trim() || `Player ${(player.playerId ?? 0) + 1}`);
-    return { title: formatLockstepStallTitle(names) || 'Waiting for players…', meta };
+      .map((player) => (player.name ?? '').trim() || t('Player {n}', { n: (player.playerId ?? 0) + 1 }));
+    return { title: formatLockstepStallTitle(names) || t('Waiting for players…'), meta };
   }
-  if (presence.appState === 'matchmaking') return { title: 'Looking for a match…', meta };
+  if (presence.appState === 'matchmaking') return { title: t('Looking for a match…'), meta };
   if (name) return { title: name, meta };
-  if (presence.hosting) return { title: 'Your lobby', meta };
-  if (presence.role === 'spectator') return { title: 'Spectating', meta };
-  return { title: 'In lobby', meta };
+  if (presence.hosting) return { title: t('Your lobby'), meta };
+  if (presence.role === 'spectator') return { title: t('Spectating'), meta };
+  return { title: t('In lobby'), meta };
 }
 
 /** Seated players first, then spectators, for the in-match roster. */
@@ -99,11 +100,11 @@ export function formatBrowseRow(row) {
   if (row?.kind === 'type') {
     const mode = getMode(row.mode);
     const base = formatTypeLobbyRow(row);
-    const name = mode?.name ?? 'Lobby';
+    const name = t(mode?.name ?? 'Lobby');
     return {
       title: base.title,
       meta: `${name}  ·  ${base.meta}`,
-      label: `Join ${name}, ${base.title}, ${base.meta}`,
+      label: t('Join {mode}, {title}, {meta}', { mode: name, title: base.title, meta: base.meta }),
     };
   }
   return formatLobbyRow(row);
@@ -147,13 +148,13 @@ export function shouldShowKothWaitingHud(presence) {
 /** @param {{ name?: string, playerId?: number, you?: boolean, spectator?: boolean }} player */
 export function formatLobbyPlayerLine(player) {
   const name = (player?.name ?? '').trim()
-    || (player?.spectator ? 'Spectator' : `Player ${(player?.playerId ?? 0) + 1}`);
+    || (player?.spectator ? t('Spectator') : t('Player {n}', { n: (player?.playerId ?? 0) + 1 }));
   const crowned = player?.king ? '👑 ' : '';
   const bits = [];
-  if (player?.you) bits.push('you');
-  if (player?.spectator) bits.push('watching');
-  if (player?.lagging) bits.push('lagging');
-  const line = bits.length ? `${name} (${bits.join(', ')})` : name;
+  if (player?.you) bits.push(t('you'));
+  if (player?.spectator) bits.push(t('watching'));
+  if (player?.lagging) bits.push(t('lagging'));
+  const line = bits.length ? t('{name} ({bits})', { name, bits: bits.join(', ') }) : name;
   return `${crowned}${line}`;
 }
 
@@ -279,10 +280,14 @@ export function setupKothLobby({
   const menuPlayers = document.getElementById('menu-koth-players');
   const menuClaim = document.getElementById('menu-koth-claim');
   const menuLeave = document.getElementById('menu-koth-leave');
-  const requirement = `Requires ${MIN_LIVE_PLAYERS} players to start.`;
-  for (const el of document.querySelectorAll('[data-koth-player-requirement]')) {
-    el.textContent = requirement;
+  function paintRequirement() {
+    const requirement = t('Requires {n} players to start.', { n: MIN_LIVE_PLAYERS });
+    for (const el of document.querySelectorAll('[data-koth-player-requirement]')) {
+      el.textContent = requirement;
+    }
   }
+  paintRequirement();
+  onLocaleChange(paintRequirement);
 
   if (!controls || !waitingEl || !join) return { refresh() {} };
 
@@ -299,7 +304,7 @@ export function setupKothLobby({
   function paintMenu(kothLobbies, widen) {
     if (menuList) syncLobbyList(menuList, menuEmpty, kothLobbies, 'btn koth-lobby-row');
     if (!menuEmpty) return;
-    const text = widen ? 'Listening for other games…' : 'Listening for King of the Hill…';
+    const text = widen ? t('Listening for other games…') : t('Listening for King of the Hill…');
     if (menuEmpty.textContent !== text) menuEmpty.textContent = text;
   }
 
@@ -333,7 +338,7 @@ export function setupKothLobby({
     syncLobbyPlayers(menuPlayers, people);
     if (menuClaim) {
       setHidden(menuClaim, !presence.canJoin);
-      setText(menuClaim, presence.joinLabel || 'Claim Seat');
+      setText(menuClaim, localize(presence.joinLabel || 'Claim Seat'));
     }
   }
 
@@ -389,7 +394,7 @@ export function setupKothLobby({
       setHidden(controls, false);
       setHidden(waitingEl, false);
       setHidden(join, !canJoin);
-      if (canJoin) setText(join, presence.joinLabel || kothShard.joinActionLabel?.() || 'Join Match');
+      if (canJoin) setText(join, localize(presence.joinLabel || kothShard.joinActionLabel?.() || 'Join Match'));
     } else {
       setHidden(controls, true);
     }
@@ -459,6 +464,13 @@ export function setupKothLobby({
   menuClaim?.addEventListener('click', claimSeat);
   menuLeave?.addEventListener('click', () => void leaveLobby());
 
+  const unsubLocale = onLocaleChange(() => {
+    paintRequirement();
+    refresh();
+  });
   refresh();
-  return { refresh };
+  return {
+    refresh,
+    dispose() { unsubLocale(); },
+  };
 }
